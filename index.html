@@ -129,6 +129,39 @@
     .setting { grid-template-columns: 1fr; gap: 4px; }
     .actions { grid-template-columns: repeat(2, 1fr); }
   }
+
+  /* rule-of-thirds overlay, sized to the picture by script */
+  .thirds { position: absolute; pointer-events: none; }
+  .thirds span { position: absolute; background: rgba(255,255,255,0.75); box-shadow: 0 0 0 1px rgba(0,0,0,0.3); }
+  .thirds .v { top: 0; bottom: 0; width: 1px; }
+  .thirds .h { left: 0; right: 0; height: 1px; }
+  .thirds .a { left: 33.333%; } .thirds .b { left: 66.667%; }
+  .thirds .c { top: 33.333%; }  .thirds .d { top: 66.667%; }
+  .float-btn {
+    position: absolute; z-index: 5;
+    top: 12px; right: calc(12px + env(safe-area-inset-right, 0px));
+    width: 40px; height: 40px; border-radius: 10px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--tray) 85%, transparent); color: var(--ink);
+    border: 1px solid var(--line);
+  }
+  .float-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+  /* phone on its side: picture on the left, controls in a column on the right */
+  @media (orientation: landscape) and (max-height: 600px) {
+    .app { display: grid; grid-template-columns: minmax(0, 1fr) minmax(230px, 290px); grid-template-rows: auto minmax(0, 1fr); }
+    .stage { grid-column: 1; grid-row: 1 / span 2; padding-block: 8px; padding-right: 8px; }
+    .top { grid-column: 2; grid-row: 1; border-left: 1px solid var(--line); padding-left: 14px; padding-block: 8px; }
+    .top h1 { font-size: 0.95rem; }
+    .tray { grid-column: 2; grid-row: 2; border-top: 0; border-left: 1px solid var(--line); overflow-y: auto; padding-left: 14px; padding-block: 8px 10px; }
+    .tray-inner { gap: 8px; }
+    .setting { grid-template-columns: 1fr; gap: 4px; }
+    .actions { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .btn, .primary, .ghost { padding: 8px 6px; }
+    .seg button { padding: 6px 4px; }
+    .float-btn { right: 16px; }
+    .card { bottom: 12px; }
+  }
   @media (prefers-reduced-motion: no-preference) {
     .seg button, .btn, .primary { transition: background-color 120ms ease, color 120ms ease; }
   }
@@ -144,6 +177,12 @@
   <main class="stage" id="stage">
     <canvas id="view" width="4" height="3" aria-label="Simplified value view"></canvas>
     <video id="cam" playsinline muted autoplay></video>
+    <div class="thirds" id="thirds" hidden><span class="v a"></span><span class="v b"></span><span class="h c"></span><span class="h d"></span></div>
+    <button class="float-btn" id="thirdsBtn" aria-pressed="false" aria-label="Rule of thirds lines" title="Rule of thirds lines">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <rect x="1.5" y="1.5" width="17" height="17" rx="2"/><path d="M7.2 1.5v17M12.8 1.5v17M1.5 7.2h17M1.5 12.8h17"/>
+      </svg>
+    </button>
 
     <div class="card" id="startCard">
       <p>Point your phone at a subject and see its big value shapes, the way squinting does.</p>
@@ -203,6 +242,8 @@
         <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
         <li><strong>Freeze</strong> holds the frame and redraws it in more detail. <strong>Save PNG</strong> keeps it.</li>
         <li>Press and hold <strong>Hold: colour</strong> to compare with the real colours.</li>
+        <li>The grid button at the top right of the picture shows <strong>rule of thirds</strong> lines for composing. They aren't included in saved images.</li>
+        <li>Turn the phone on its side for a bigger picture, with the controls down the right. If it doesn't rotate, turn on auto-rotate in your phone's quick settings.</li>
       </ol>
       <h3>Why the grey border?</h3>
       <p>The mat around the picture is a neutral middle grey, so you judge each value against a true mid-tone, not a black or white screen.</p>
@@ -235,9 +276,10 @@
   if (!SQUINT[settings.squint]) settings.squint = 'medium';
   if (![0, 3, 4, 5].includes(+settings.levels)) settings.levels = 0;
   settings.levels = +settings.levels;
+  settings.thirds = settings.thirds === true;
 
   let mode = 'sample';           // sample | live | frozen | photo
-  let stream = null, holding = false, stats = null, prevMed = null;
+  let stream = null, holding = false, stats = null, prevMed = null, prevDims = '';
   let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0;
 
   // ---------- image pipeline ----------
@@ -334,21 +376,41 @@
     const m = medianFilter(g, w, h, k);
 
     if (live) {
-      if (prevMed && prevMed.length === n) for (let i = 0; i < n; i++) m[i] = (m[i] + prevMed[i] + 1) >> 1;
-      prevMed = m.slice();
+      // blend with the last frame to calm flicker, unless the frame shape changed (phone rotated)
+      const dims = w + 'x' + h;
+      if (prevMed && prevDims === dims) for (let i = 0; i < n; i++) m[i] = (m[i] + prevMed[i] + 1) >> 1;
+      prevMed = m.slice(); prevDims = dims;
     }
     if (settings.levels) posterize(m, settings.levels);
     else if (!live) soften(m, w, h);
 
     for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
-    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
     vctx.putImageData(px, 0, 0);
   }
+
+  // ---------- rule of thirds ----------
+  const thirds = $('thirds'), stage = $('stage');
+  function placeThirds() {
+    if (!settings.thirds) { thirds.hidden = true; return; }
+    const sr = stage.getBoundingClientRect(), vr = view.getBoundingClientRect();
+    if (!vr.width || !vr.height) return;
+    const a = view.width / view.height;
+    let w = vr.width, h = w / a;
+    if (h > vr.height) { h = vr.height; w = h * a; }
+    thirds.style.left = (vr.left - sr.left + (vr.width - w) / 2) + 'px';
+    thirds.style.top = (vr.top - sr.top + (vr.height - h) / 2) + 'px';
+    thirds.style.width = w + 'px';
+    thirds.style.height = h + 'px';
+    thirds.hidden = false;
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => placeThirds()).observe(view);
+  window.addEventListener('resize', placeThirds);
 
   function drawColour(src, sw, sh, edge) {
     const s = Math.min(1, edge / Math.max(sw, sh));
     const w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
-    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
     vctx.imageSmoothingQuality = 'high';
     vctx.drawImage(src, 0, 0, w, h);
   }
@@ -382,6 +444,7 @@
     if (!stillOut.width) return;
     view.width = stillOut.width; view.height = stillOut.height;
     vctx.drawImage(stillOut, 0, 0);
+    placeThirds();
   }
 
   // ---------- sample scene (shown before the camera starts) ----------
@@ -582,6 +645,15 @@
   }
   bindSeg('squintSeg', 'squint', v => v);
   bindSeg('valuesSeg', 'levels', v => +v);
+
+  const thirdsBtn = $('thirdsBtn');
+  thirdsBtn.setAttribute('aria-pressed', String(settings.thirds));
+  thirdsBtn.addEventListener('click', () => {
+    settings.thirds = !settings.thirds;
+    thirdsBtn.setAttribute('aria-pressed', String(settings.thirds));
+    try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {}
+    placeThirds();
+  });
 
   $('startBtn').addEventListener('click', startCamera);
   $('liveBtn').addEventListener('click', () => {

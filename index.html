@@ -1,0 +1,657 @@
+<title>Squint Camera</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+  /* Layout: one-screen viewfinder. Picture sits on a neutral mid-grey mat (so values are judged
+     against a true middle grey), controls in a darker tray at the bottom. Single dark look on purpose. */
+  :root {
+    --mat: #575755;        /* neutral middle grey around the picture */
+    --tray: #232322;       /* control tray */
+    --tray-2: #2f2f2d;     /* control fill */
+    --line: #42423f;
+    --ink: #f1f0ec;
+    --muted: #a8a7a1;
+    --accent: #9fb1ff;     /* light ultramarine */
+    --accent-ink: #121833;
+    --warn: #ffcf9a;
+    --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color-scheme: dark;
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { background: var(--tray); color: var(--ink); font-family: var(--font-body); overflow: hidden; }
+  .app { height: 100%; display: flex; flex-direction: column; }
+
+  .top {
+    display: flex; align-items: center; gap: 12px;
+    padding-block: 10px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    background: var(--tray); border-bottom: 1px solid var(--line);
+  }
+  .top h1 { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; letter-spacing: 0.01em; margin: 0; }
+  .status { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--tray-2); color: var(--ink); font: 600 0.95rem var(--font-display); cursor: pointer;
+  }
+
+  .stage {
+    flex: 1; min-height: 0; position: relative; background: var(--mat);
+    display: flex; align-items: center; justify-content: center;
+    padding-block: 12px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  #view { width: 100%; height: 100%; object-fit: contain; display: block; }
+  #cam { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+  .card {
+    position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%);
+    width: min(360px, calc(100% - 32px));
+    background: color-mix(in srgb, var(--tray) 92%, transparent);
+    border: 1px solid var(--line); border-radius: 14px; padding: 16px;
+    display: flex; flex-direction: column; gap: 10px; text-align: center;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  .card p { margin: 0; color: var(--muted); font-size: 0.88rem; line-height: 1.45; }
+  .card .row { display: flex; gap: 8px; }
+  .card .row > * { flex: 1; }
+  .msg { color: var(--warn) !important; }
+
+  .busy {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--tray); border: 1px solid var(--line); color: var(--ink);
+    border-radius: 999px; padding: 6px 12px; font-size: 0.8rem;
+  }
+
+  .tray {
+    display: flex; flex-direction: column; gap: 10px;
+    padding-block: 12px 14px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    background: var(--tray); border-top: 1px solid var(--line);
+  }
+  .tray-inner { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+  .setting { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 10px; }
+  .setting .lbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .seg { display: flex; background: var(--tray-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; min-width: 0; }
+  .seg button {
+    flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink);
+    font: 500 0.85rem var(--font-body); padding: 7px 4px; border-radius: 7px; cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+  .scale { display: flex; flex-direction: column; gap: 4px; }
+  .swatches { display: flex; height: 18px; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
+  .swatches span { flex: 1; display: flex; align-items: center; justify-content: center; font: 600 0.68rem var(--font-body); font-variant-numeric: tabular-nums; }
+  .scale-ends { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--muted); }
+
+  .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .btn, .primary, .ghost {
+    border-radius: 10px; padding: 10px 6px; font: 500 0.88rem var(--font-body); cursor: pointer; text-align: center;
+    border: 1px solid var(--line); background: var(--tray-2); color: var(--ink);
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  .primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .btn:disabled { opacity: 0.45; cursor: default; }
+  #holdBtn { touch-action: none; }
+  #holdBtn.active { background: var(--ink); color: var(--tray); }
+  button:focus-visible, label:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .sheet {
+    position: absolute; inset: 0; z-index: 20; background: rgba(0,0,0,0.55);
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  .sheet-body {
+    background: var(--tray); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
+    width: 100%; max-width: 640px; max-height: 85%; overflow-y: auto;
+    padding-block: 18px calc(18px + env(safe-area-inset-bottom, 0px));
+    padding-left: max(20px, env(safe-area-inset-left, 0px));
+    padding-right: max(20px, env(safe-area-inset-right, 0px));
+  }
+  .sheet-body h2 { font-family: var(--font-display); font-size: 1.15rem; margin: 0 0 6px; text-wrap: balance; }
+  .sheet-body h3 { font-family: var(--font-display); font-size: 0.95rem; margin: 16px 0 4px; }
+  .sheet-body p, .sheet-body li { color: #d6d5cf; font-size: 0.9rem; line-height: 1.5; max-width: 62ch; }
+  .sheet-body ul, .sheet-body ol { padding-left: 1.2rem; margin: 4px 0; }
+  .sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+
+  .toast {
+    position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 30;
+    background: var(--ink); color: var(--tray); padding: 8px 14px; border-radius: 999px; font-size: 0.85rem;
+    max-width: calc(100% - 32px); text-align: center;
+  }
+  @media (max-width: 380px) {
+    .setting { grid-template-columns: 1fr; gap: 4px; }
+    .actions { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .seg button, .btn, .primary { transition: background-color 120ms ease, color 120ms ease; }
+  }
+</style>
+
+<div class="app">
+  <header class="top">
+    <h1>Squint Camera</h1>
+    <span class="status" id="status">Sample scene</span>
+    <button class="icon-btn" id="helpBtn" aria-label="How to use">?</button>
+  </header>
+
+  <main class="stage" id="stage">
+    <canvas id="view" width="4" height="3" aria-label="Simplified value view"></canvas>
+    <video id="cam" playsinline muted autoplay></video>
+
+    <div class="card" id="startCard">
+      <p>Point your phone at a subject and see its big value shapes, the way squinting does.</p>
+      <div class="row">
+        <button class="primary" id="startBtn">Start camera</button>
+        <label class="ghost" for="photo" tabindex="0" id="photoLabel">Use a photo</label>
+      </div>
+      <p class="msg" id="camMsg" hidden></p>
+    </div>
+
+    <div class="busy" id="busy" hidden>Refining…</div>
+  </main>
+
+  <section class="tray" aria-label="Controls">
+    <div class="tray-inner">
+      <div class="setting">
+        <span class="lbl" id="squintLbl">Squint</span>
+        <div class="seg" role="group" aria-labelledby="squintLbl" id="squintSeg">
+          <button data-v="light">Light</button>
+          <button data-v="medium">Medium</button>
+          <button data-v="strong">Strong</button>
+        </div>
+      </div>
+      <div class="setting">
+        <span class="lbl" id="valuesLbl">Values</span>
+        <div class="seg" role="group" aria-labelledby="valuesLbl" id="valuesSeg">
+          <button data-v="0">Smooth</button>
+          <button data-v="3">3</button>
+          <button data-v="4">4</button>
+          <button data-v="5">5</button>
+        </div>
+      </div>
+      <div class="scale" aria-hidden="true">
+        <div class="swatches" id="swatches"></div>
+        <div class="scale-ends"><span>lightest (paper)</span><span>darkest</span></div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="liveBtn">Camera</button>
+        <button class="btn" id="holdBtn" aria-label="Hold to see colour">Hold: colour</button>
+        <label class="btn" for="photo" tabindex="0" id="photoBtn">Photo</label>
+        <button class="btn" id="saveBtn">Save PNG</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="sheet" id="help" hidden>
+    <div class="sheet-body" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <div class="sheet-head">
+        <h2 id="helpTitle">Using Squint Camera</h2>
+        <button class="icon-btn" id="helpClose" aria-label="Close">×</button>
+      </div>
+      <p>It turns the camera view into grey value shapes: it drops colour, evens out the tones so highlights don't blow out, then smooths away detail with a median filter. It works on the same idea as the Tone Simplifier tool, but runs live.</p>
+      <h3>Steps</h3>
+      <ol>
+        <li><strong>Start camera</strong> and allow camera access. It uses the back camera.</li>
+        <li><strong>Squint</strong> sets how much detail melts away. Strong shows only the biggest shapes.</li>
+        <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
+        <li><strong>Freeze</strong> holds the frame and redraws it in more detail. <strong>Save PNG</strong> keeps it.</li>
+        <li>Press and hold <strong>Hold: colour</strong> to compare with the real colours.</li>
+      </ol>
+      <h3>Why the grey border?</h3>
+      <p>The mat around the picture is a neutral middle grey, so you judge each value against a true mid-tone, not a black or white screen.</p>
+      <h3>If the camera is blocked</h3>
+      <p>Browsers only allow live camera on pages opened from a secure (https) web address, and some viewers, such as the Claude artifact viewer, turn the camera off. <strong>Photo</strong> works everywhere: on Android it lets you take a picture or pick one from your gallery.</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+  <input type="file" id="photo" accept="image/*" hidden>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const view = $('view'), vctx = view.getContext('2d');
+  const video = $('cam');
+  const work = document.createElement('canvas');
+  const wctx = work.getContext('2d', { willReadFrequently: true });
+  const still = document.createElement('canvas');        // frozen frame / photo / sample (colour)
+  const stillOut = document.createElement('canvas');     // its simplified result
+  const sctx = still.getContext('2d');
+
+  const SQUINT = { light: 0.018, medium: 0.03, strong: 0.045 }; // median window as a fraction of the long edge
+  const LIVE_EDGE = 320, STILL_EDGE = 1000, STILL_MAX = 1600;
+  const LO = 20, HI = 235;
+
+  const settings = { squint: 'medium', levels: 0 };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem('squint-settings') || '{}')); } catch (e) {}
+  if (!SQUINT[settings.squint]) settings.squint = 'medium';
+  if (![0, 3, 4, 5].includes(+settings.levels)) settings.levels = 0;
+  settings.levels = +settings.levels;
+
+  let mode = 'sample';           // sample | live | frozen | photo
+  let stream = null, holding = false, stats = null, prevMed = null;
+  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0;
+
+  // ---------- image pipeline ----------
+  function percentileEnds(g, plo, phi) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < g.length; i++) hist[g[i]]++;
+    const cLo = g.length * plo, cHi = g.length * (1 - phi);
+    let acc = 0, lo = 0, hi = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= cLo) { lo = v; break; } }
+    acc = 0;
+    for (let v = 255; v >= 0; v--) { acc += hist[v]; if (acc >= cHi) { hi = v; break; } }
+    return { lo, hi };
+  }
+
+  // Sliding-histogram median (Huang): cost per pixel grows with k, not k².
+  function medianFilter(src, w, h, k) {
+    const r = (k - 1) >> 1, t = (k * k) >> 1;
+    const out = new Uint8Array(w * h), hist = new Int32Array(256), rows = new Int32Array(k);
+    const wm = w - 1;
+    for (let y = 0; y < h; y++) {
+      for (let d = -r, i = 0; d <= r; d++, i++) { const yy = y + d; rows[i] = (yy < 0 ? 0 : yy >= h ? h - 1 : yy) * w; }
+      hist.fill(0);
+      for (let xx = -r; xx <= r; xx++) {
+        const c = xx < 0 ? 0 : xx > wm ? wm : xx;
+        for (let i = 0; i < k; i++) hist[src[rows[i] + c]]++;
+      }
+      let med = 0, below = 0;
+      while (below + hist[med] <= t) { below += hist[med]; med++; }
+      const base = y * w;
+      out[base] = med;
+      for (let x = 1; x < w; x++) {
+        let cr = x - r - 1, ca = x + r;
+        cr = cr < 0 ? 0 : cr; ca = ca > wm ? wm : ca;
+        if (cr !== ca) {
+          for (let i = 0; i < k; i++) {
+            let v = src[rows[i] + cr]; hist[v]--; if (v < med) below--;
+            v = src[rows[i] + ca]; hist[v]++; if (v < med) below++;
+          }
+          while (below > t) { med--; below -= hist[med]; }
+          while (below + hist[med] <= t) { below += hist[med]; med++; }
+        }
+        out[base + x] = med;
+      }
+    }
+    return out;
+  }
+
+  function soften(g, w, h) { // separable [1 2 1] blur, edges clamped
+    const tmp = new Uint16Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const b = y * w;
+      for (let x = 0; x < w; x++) {
+        const l = g[b + (x > 0 ? x - 1 : 0)], c = g[b + x], rr = g[b + (x < w - 1 ? x + 1 : x)];
+        tmp[b + x] = l + 2 * c + rr;
+      }
+    }
+    for (let y = 0; y < h; y++) {
+      const up = (y > 0 ? y - 1 : 0) * w, dn = (y < h - 1 ? y + 1 : y) * w, b = y * w;
+      for (let x = 0; x < w; x++) g[b + x] = (tmp[up + x] + 2 * tmp[b + x] + tmp[dn + x] + 8) >> 4;
+    }
+  }
+
+  function levelValue(band, n) { return Math.round(HI - band * (HI - LO) / (n - 1)); } // band 0 = lightest
+  function posterize(g, n) {
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      const t = v < LO ? 0 : v > HI ? HI - LO : v - LO;
+      const fromDark = Math.min(n - 1, Math.floor(t * n / (HI - LO + 1)));
+      lut[v] = levelValue(n - 1 - fromDark, n);
+    }
+    for (let i = 0; i < g.length; i++) g[i] = lut[g[i]];
+  }
+
+  function simplify(src, sw, sh, edge, live) {
+    const s = Math.min(1, edge / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
+    if (work.width !== w || work.height !== h) { work.width = w; work.height = h; }
+    wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = 'high';
+    wctx.drawImage(src, 0, 0, w, h);
+    const px = wctx.getImageData(0, 0, w, h);
+    const d = px.data, n = w * h, g = new Uint8Array(n);
+    for (let i = 0, j = 0; j < n; i += 4, j++) g[j] = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+
+    const { lo, hi } = percentileEnds(g, 0.01, 0.99);
+    if (live && stats) { stats.lo += (lo - stats.lo) * 0.25; stats.hi += (hi - stats.hi) * 0.25; }
+    else stats = { lo, hi };
+    const scale = (HI - LO) / Math.max(1, stats.hi - stats.lo), off = stats.lo;
+    for (let i = 0; i < n; i++) { const v = (g[i] - off) * scale + LO; g[i] = v < 0 ? 0 : v > 255 ? 255 : v; }
+
+    let k = Math.round(Math.max(w, h) * SQUINT[settings.squint]);
+    if (k % 2 === 0) k += 1;
+    k = Math.max(3, k);
+    lastK = k;
+    const m = medianFilter(g, w, h, k);
+
+    if (live) {
+      if (prevMed && prevMed.length === n) for (let i = 0; i < n; i++) m[i] = (m[i] + prevMed[i] + 1) >> 1;
+      prevMed = m.slice();
+    }
+    if (settings.levels) posterize(m, settings.levels);
+    else if (!live) soften(m, w, h);
+
+    for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
+    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+    vctx.putImageData(px, 0, 0);
+  }
+
+  function drawColour(src, sw, sh, edge) {
+    const s = Math.min(1, edge / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
+    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
+    vctx.imageSmoothingQuality = 'high';
+    vctx.drawImage(src, 0, 0, w, h);
+  }
+
+  // ---------- still images ----------
+  function setStillFrom(src, sw, sh) {
+    const s = Math.min(1, STILL_MAX / Math.max(sw, sh));
+    still.width = Math.max(1, Math.round(sw * s)); still.height = Math.max(1, Math.round(sh * s));
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(src, 0, 0, still.width, still.height);
+  }
+
+  function renderStill() {
+    const token = ++renderToken;
+    $('busy').hidden = false;
+    return new Promise(resolve => {
+      setTimeout(() => requestAnimationFrame(() => {
+        if (token !== renderToken) return resolve(false);
+        prevMed = null;
+        simplify(still, still.width, still.height, STILL_EDGE, false);
+        stillOut.width = view.width; stillOut.height = view.height;
+        stillOut.getContext('2d').drawImage(view, 0, 0);
+        $('busy').hidden = true;
+        updateStatus();
+        resolve(true);
+      }), 20);
+    });
+  }
+
+  function showStillResult() {
+    if (!stillOut.width) return;
+    view.width = stillOut.width; view.height = stillOut.height;
+    vctx.drawImage(stillOut, 0, 0);
+  }
+
+  // ---------- sample scene (shown before the camera starts) ----------
+  function drawSample() {
+    const W = 1200, H = 900;
+    still.width = W; still.height = H;
+    const c = sctx;
+    let gr = c.createLinearGradient(0, 0, W, 300);
+    gr.addColorStop(0, '#e2dccf'); gr.addColorStop(1, '#8b8374');
+    c.fillStyle = gr; c.fillRect(0, 0, W, 560);
+    gr = c.createLinearGradient(0, 560, 0, H);
+    gr.addColorStop(0, '#9c7650'); gr.addColorStop(1, '#5a3e27');
+    c.fillStyle = gr; c.fillRect(0, 560, W, H - 560);
+    // striped cloth: fine detail that the squint should melt away
+    c.save();
+    c.beginPath(); c.moveTo(120, 600); c.lineTo(1080, 590); c.lineTo(1150, 880); c.lineTo(60, 890); c.closePath(); c.clip();
+    c.fillStyle = '#d8d3c6'; c.fillRect(0, 560, W, 340);
+    c.strokeStyle = '#4b5f8a'; c.lineWidth = 5;
+    for (let x = -200; x < 1400; x += 26) { c.beginPath(); c.moveTo(x, 590); c.lineTo(x - 60, 900); c.stroke(); }
+    gr = c.createLinearGradient(0, 590, 0, 900);
+    gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,0.35)');
+    c.fillStyle = gr; c.fillRect(0, 560, W, 340);
+    c.restore();
+    // cast shadows
+    c.save(); c.filter = 'blur(14px)'; c.fillStyle = 'rgba(25,18,12,0.6)';
+    c.beginPath(); c.ellipse(500, 690, 190, 46, -0.08, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(820, 720, 150, 38, -0.08, 0, Math.PI * 2); c.fill();
+    c.restore();
+    // jug (cylinder)
+    gr = c.createLinearGradient(250, 0, 480, 0);
+    gr.addColorStop(0, '#f0ece4'); gr.addColorStop(0.35, '#c9c2b4'); gr.addColorStop(1, '#4e4a44');
+    c.fillStyle = gr; c.fillRect(260, 300, 210, 380);
+    c.beginPath(); c.ellipse(365, 680, 105, 22, 0, 0, Math.PI); c.fill();
+    c.fillStyle = '#3a3630'; c.beginPath(); c.ellipse(365, 300, 105, 22, 0, 0, Math.PI * 2); c.fill();
+    c.lineWidth = 18; c.strokeStyle = '#5a554d';
+    c.beginPath(); c.arc(480, 450, 70, -1.2, 1.2); c.stroke();
+    // apple (sphere)
+    gr = c.createRadialGradient(650, 540, 10, 700, 600, 140);
+    gr.addColorStop(0, '#f4b9a0'); gr.addColorStop(0.35, '#b8392a'); gr.addColorStop(0.9, '#3d0e0a'); gr.addColorStop(1, '#5a1c14');
+    c.fillStyle = gr; c.beginPath(); c.arc(700, 600, 130, 0, Math.PI * 2); c.fill();
+    // lemon
+    gr = c.createRadialGradient(930, 640, 8, 960, 670, 110);
+    gr.addColorStop(0, '#fff6b0'); gr.addColorStop(0.5, '#e7c22b'); gr.addColorStop(1, '#7c5d0c');
+    c.fillStyle = gr; c.beginPath(); c.ellipse(960, 680, 110, 72, -0.2, 0, Math.PI * 2); c.fill();
+    // speckle texture
+    for (let i = 0; i < 6000; i++) {
+      c.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.1)';
+      c.fillRect(Math.random() * W, Math.random() * H, 2, 2);
+    }
+  }
+
+  // ---------- camera ----------
+  async function startCamera() {
+    const msg = $('camMsg');
+    msg.hidden = true;
+    if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return cameraBlocked('Live camera needs this page opened from a secure (https) address.');
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      await video.play();
+      goLive();
+    } catch (e) {
+      stream = null;
+      if (e && e.name === 'NotFoundError') cameraBlocked('No camera was found on this device.');
+      else cameraBlocked('The camera is blocked on this page.');
+    }
+  }
+
+  function cameraBlocked(text) {
+    $('startCard').hidden = false;
+    const msg = $('camMsg');
+    msg.textContent = text + ' Use a photo instead, or see ? for live view.';
+    msg.hidden = false;
+    updateButtons();
+  }
+
+  function goLive() {
+    mode = 'live'; prevMed = null; renderToken++;
+    $('busy').hidden = true;
+    $('startCard').hidden = true;
+    requestWake();
+    updateButtons(); updateStatus();
+  }
+
+  async function freeze() {
+    if (mode !== 'live' || video.readyState < 2) return false;
+    setStillFrom(video, video.videoWidth, video.videoHeight);
+    mode = 'frozen';
+    releaseWake();
+    updateButtons(); updateStatus();
+    return renderStill();
+  }
+
+  function stopCamera() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null; video.srcObject = null;
+  }
+
+  async function requestWake() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { wakeLock = null; }
+  }
+  function releaseWake() { try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null; }
+
+  function tick(now) {
+    requestAnimationFrame(tick);
+    if (mode !== 'live' || document.hidden || video.readyState < 2) return;
+    if (now - lastT < 110) return;            // at most ~9 updates a second
+    const gap = now - lastT; lastT = now;
+    if (holding) { drawColour(video, video.videoWidth, video.videoHeight, 720); return; }
+    simplify(video, video.videoWidth, video.videoHeight, LIVE_EDGE, true);
+    if (gap < 2000) fps = fps ? fps * 0.8 + (1000 / gap) * 0.2 : 1000 / gap;
+    updateStatus();
+  }
+  requestAnimationFrame(tick);
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && mode === 'live') requestWake();
+  });
+
+  // ---------- photo ----------
+  $('photo').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const img = await loadImage(f);
+      setStillFrom(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      mode = 'photo'; releaseWake();
+      $('startCard').hidden = true;
+      updateButtons();
+      await renderStill();
+    } catch (err) {
+      toast("That file couldn't be opened. Try a JPG or PNG.");
+    }
+  });
+  function loadImage(f) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(f), img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); res(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('decode')); };
+      img.src = url;
+    });
+  }
+  ['photoLabel', 'photoBtn'].forEach(id => $(id).addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('photo').click(); }
+  }));
+
+  // ---------- controls ----------
+  function updateButtons() {
+    const live = $('liveBtn');
+    if (mode === 'live') live.textContent = 'Freeze';
+    else if (stream) live.textContent = 'Go live';
+    else live.textContent = 'Camera';
+    live.classList.toggle('primary', mode === 'live');
+    live.classList.toggle('btn', mode !== 'live');
+  }
+
+  function updateStatus() {
+    const squint = `${settings.squint} squint (${lastK}px)`;
+    const vals = settings.levels ? `${settings.levels} values` : 'smooth';
+    const label = { sample: 'Sample scene', live: `Live · ${fps ? fps.toFixed(0) : '–'} fps`, frozen: 'Frozen frame', photo: 'Photo' }[mode];
+    $('status').textContent = `${label} · ${vals} · ${squint}`;
+  }
+
+  function renderScale() {
+    const box = $('swatches');
+    box.textContent = '';
+    if (!settings.levels) {
+      box.style.background = `linear-gradient(90deg, rgb(${HI},${HI},${HI}), rgb(${LO},${LO},${LO}))`;
+      return;
+    }
+    box.style.background = '';
+    for (let b = 0; b < settings.levels; b++) {
+      const v = levelValue(b, settings.levels), sp = document.createElement('span');
+      sp.style.background = `rgb(${v},${v},${v})`;
+      sp.style.color = v > 128 ? '#111' : '#eee';
+      sp.textContent = b + 1;
+      box.appendChild(sp);
+    }
+  }
+
+  function bindSeg(id, key, parse) {
+    const seg = $(id);
+    const sync = () => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(parse(b.dataset.v) === settings[key])));
+    seg.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      settings[key] = parse(b.dataset.v);
+      try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {}
+      sync(); renderScale(); prevMed = null;
+      if (mode !== 'live') renderStill(); else updateStatus();
+    });
+    sync();
+  }
+  bindSeg('squintSeg', 'squint', v => v);
+  bindSeg('valuesSeg', 'levels', v => +v);
+
+  $('startBtn').addEventListener('click', startCamera);
+  $('liveBtn').addEventListener('click', () => {
+    if (mode === 'live') freeze();
+    else if (stream) goLive();
+    else startCamera();
+  });
+
+  // hold to compare with colour
+  const hold = $('holdBtn');
+  function holdOn() {
+    if (holding) return;
+    holding = true; hold.classList.add('active');
+    if (mode !== 'live') drawColour(still, still.width, still.height, STILL_EDGE);
+  }
+  function holdOff() {
+    if (!holding) return;
+    holding = false; hold.classList.remove('active');
+    if (mode !== 'live') showStillResult();
+  }
+  hold.addEventListener('pointerdown', e => { e.preventDefault(); hold.setPointerCapture && hold.setPointerCapture(e.pointerId); holdOn(); });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => hold.addEventListener(t, holdOff));
+  hold.addEventListener('contextmenu', e => e.preventDefault());
+  hold.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); holdOn(); } });
+  hold.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') holdOff(); });
+
+  // save
+  let downloads = null;
+  const inViewer = !!(window.claude && window.claude.use);
+  if (inViewer) window.claude.use('downloads').then(d => { downloads = d; }).catch(() => {});
+  $('saveBtn').addEventListener('click', async () => {
+    if (mode === 'live') await freeze();
+    else if (holding) holdOff();
+    const blob = await new Promise(r => (stillOut.width ? stillOut : view).toBlob(r, 'image/png'));
+    if (!blob) return toast("Couldn't make the image.");
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
+    const name = `squint-${settings.squint}-${settings.levels ? settings.levels + 'values' : 'smooth'}-${stamp}.png`;
+    if (inViewer) {
+      if (!downloads) return toast("Saving isn't available in this view.");
+      try { await downloads.save({ filename: name, data: blob }); toast('Saved'); }
+      catch (e) {
+        if (e && e.code === 'declined') return;
+        if (e && e.code === 'host_unavailable') return toast('This app can’t save files. Open the page in your browser to save.');
+        toast("Couldn't save the image here.");
+      }
+      return;
+    }
+    const url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  });
+
+  // help
+  $('helpBtn').addEventListener('click', () => { $('help').hidden = false; $('helpClose').focus(); });
+  $('helpClose').addEventListener('click', () => { $('help').hidden = true; });
+  $('help').addEventListener('click', e => { if (e.target === $('help')) $('help').hidden = true; });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('help').hidden = true; });
+
+  let toastTimer = 0;
+  function toast(text) {
+    const t = $('toast'); t.textContent = text; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  }
+
+  // first view: the sample scene, already simplified
+  renderScale();
+  updateButtons();
+  drawSample();
+  renderStill();
+
+  window.__squint = { simplify, medianFilter, settings }; // handy for debugging
+})();
+</script>

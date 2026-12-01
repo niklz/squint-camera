@@ -1,6 +1,9 @@
 <title>Squint Camera</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#232322">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
@@ -22,6 +25,8 @@
     color-scheme: dark;
   }
   [hidden] { display: none !important; }
+  /* keep clear of the camera cutout and gesture bar when running full screen */
+  :root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--tray); }
   html, body { height: 100%; }
   body { background: var(--tray); color: var(--ink); font-family: var(--font-body); overflow: hidden; }
   .app { height: 100%; display: flex; flex-direction: column; }
@@ -36,6 +41,7 @@
   .top h1 { font-family: var(--font-display); font-weight: 600; font-size: 1.05rem; letter-spacing: 0.01em; margin: 0; }
   .status { color: var(--muted); font-size: 0.8rem; font-variant-numeric: tabular-nums; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn {
+    display: flex; align-items: center; justify-content: center; flex: none;
     width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line);
     background: var(--tray-2); color: var(--ink); font: 600 0.95rem var(--font-display); cursor: pointer;
   }
@@ -171,6 +177,11 @@
   <header class="top">
     <h1>Squint Camera</h1>
     <span class="status" id="status">Sample scene</span>
+    <button class="icon-btn" id="fullBtn" aria-label="Full screen" title="Full screen" hidden>
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path id="fullIcon" d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4"/>
+      </svg>
+    </button>
     <button class="icon-btn" id="helpBtn" aria-label="How to use">?</button>
   </header>
 
@@ -654,6 +665,27 @@
     try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {}
     placeThirds();
   });
+
+  // full screen (hides Chrome's address bar); not needed when already installed full screen
+  const fullBtn = $('fullBtn');
+  const installedFull = window.matchMedia && matchMedia('(display-mode: fullscreen)').matches;
+  if (document.fullscreenEnabled && document.documentElement.requestFullscreen && !installedFull) fullBtn.hidden = false;
+  function syncFull() {
+    const on = !!document.fullscreenElement;
+    fullBtn.setAttribute('aria-label', on ? 'Exit full screen' : 'Full screen');
+    fullBtn.title = fullBtn.getAttribute('aria-label');
+    $('fullIcon').setAttribute('d', on ? 'M5.5 1.5v4h-4M14.5 5.5h-4v-4M10.5 14.5v-4h4M1.5 10.5h4v4' : 'M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4');
+  }
+  fullBtn.addEventListener('click', async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch (e) {
+      fullBtn.hidden = true;
+      toast("Full screen isn't available here.");
+    }
+  });
+  document.addEventListener('fullscreenchange', () => { syncFull(); placeThirds(); });
 
   $('startBtn').addEventListener('click', startCamera);
   $('liveBtn').addEventListener('click', () => {

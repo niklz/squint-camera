@@ -28,7 +28,7 @@
   /* keep clear of the camera cutout and gesture bar when running full screen */
   :root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--tray); }
   html, body { height: 100%; }
-  body { background: var(--tray); color: var(--ink); font-family: var(--font-body); overflow: hidden; }
+  body { margin: 0; background: var(--tray); color: var(--ink); font-family: var(--font-body); overflow: hidden; }
   .app { height: 100%; display: flex; flex-direction: column; position: relative; }
   .drop-hint {
     position: absolute; inset: 0; z-index: 25; pointer-events: none;
@@ -164,6 +164,15 @@
     border: 1px solid var(--line);
   }
   .float-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .float-btn.left { right: auto; left: calc(12px + env(safe-area-inset-left, 0px)); }
+  .float-live {
+    position: absolute; z-index: 5; left: 50%; transform: translateX(-50%);
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    min-width: 120px; padding: 12px 20px; border-radius: 999px;
+    font: 600 0.95rem var(--font-body); cursor: pointer;
+    background: color-mix(in srgb, var(--tray) 85%, transparent); color: var(--ink); border: 1px solid var(--line);
+  }
+  .float-live.is-live { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
   /* phone on its side: picture on the left, controls in a column on the right */
   @media (orientation: landscape) and (max-height: 600px) {
@@ -178,14 +187,24 @@
     .btn, .primary, .ghost { padding: 8px 6px; }
     .seg button { padding: 6px 4px; }
     .float-btn { right: 16px; }
+    .float-btn.left { right: auto; }
     .card { bottom: 12px; }
   }
+
+  /* picture only: header and controls hidden, picture uses the whole screen */
+  .app.clean { display: flex; }
+  .app.clean .top, .app.clean .tray { display: none; }
+  .app.clean .stage {
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  }
+  .app.clean .float-btn { right: calc(12px + env(safe-area-inset-right, 0px)); }
+  .app.clean .float-btn.left { right: auto; left: calc(12px + env(safe-area-inset-left, 0px)); }
   @media (prefers-reduced-motion: no-preference) {
     .seg button, .btn, .primary { transition: background-color 120ms ease, color 120ms ease; }
   }
 </style>
 
-<div class="app">
+<div class="app" id="app">
   <header class="top">
     <h1>Squint Camera</h1>
     <span class="status" id="status">Sample scene</span>
@@ -201,6 +220,12 @@
     <canvas id="view" width="4" height="3" aria-label="Simplified value view"></canvas>
     <video id="cam" playsinline muted autoplay></video>
     <div class="thirds" id="thirds" hidden><span class="v a"></span><span class="v b"></span><span class="h c"></span><span class="h d"></span></div>
+    <button class="float-btn left" id="cleanBtn" aria-pressed="false" aria-label="Picture only" title="Picture only">
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <path id="cleanIcon" d="M12 2.5h5.5V8M17.5 2.5l-6 6M8 17.5H2.5V12M2.5 17.5l6-6"/>
+      </svg>
+    </button>
+    <button class="float-live" id="floatLive" hidden>Freeze</button>
     <button class="float-btn" id="thirdsBtn" aria-pressed="false" aria-label="Rule of thirds lines" title="Rule of thirds lines">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
         <rect x="1.5" y="1.5" width="17" height="17" rx="2"/><path d="M7.2 1.5v17M12.8 1.5v17M1.5 7.2h17M1.5 12.8h17"/>
@@ -266,6 +291,7 @@
         <li><strong>Freeze</strong> holds the frame and redraws it in more detail. <strong>Save PNG</strong> keeps it.</li>
         <li>Press and hold <strong>Hold: colour</strong> to compare with the real colours.</li>
         <li>On a computer, drag a photo onto the page or paste one with Ctrl+V.</li>
+        <li>The arrows button at the top left of the picture switches to <strong>picture only</strong>: the controls hide and the picture fills the screen, with a Freeze button at the bottom. Tap the same corner (or press Esc) to bring the controls back. On a keyboard, F toggles it.</li>
         <li>The grid button at the top right of the picture shows <strong>rule of thirds</strong> lines for composing. They aren't included in saved images.</li>
         <li>Turn the phone on its side for a bigger picture, with the controls down the right. If it doesn't rotate, turn on auto-rotate in your phone's quick settings.</li>
       </ol>
@@ -305,7 +331,7 @@
 
   let mode = 'sample';           // sample | live | frozen | photo
   let stream = null, holding = false, stats = null, prevMed = null, prevDims = '';
-  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0;
+  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0, clean = false;
 
   // ---------- image pipeline ----------
   function percentileEnds(g, plo, phi) {
@@ -665,6 +691,10 @@
     else live.textContent = 'Camera';
     live.classList.toggle('primary', mode === 'live');
     live.classList.toggle('btn', mode !== 'live');
+    const fl = $('floatLive');
+    fl.textContent = mode === 'live' ? 'Freeze' : 'Go live';
+    fl.classList.toggle('is-live', mode === 'live');
+    fl.hidden = !(clean && (stream || mode === 'live'));
   }
 
   function updateStatus() {
@@ -737,10 +767,45 @@
   document.addEventListener('fullscreenchange', () => { syncFull(); placeThirds(); });
 
   $('startBtn').addEventListener('click', startCamera);
-  $('liveBtn').addEventListener('click', () => {
+  function liveAction() {
     if (mode === 'live') freeze();
     else if (stream) goLive();
     else startCamera();
+  }
+  $('liveBtn').addEventListener('click', liveAction);
+  $('floatLive').addEventListener('click', liveAction);
+
+  // picture only: hide header and controls, and go full screen where the browser allows it
+  const app = $('app'), cleanBtn = $('cleanBtn');
+  const ICON_EXPAND = 'M12 2.5h5.5V8M17.5 2.5l-6 6M8 17.5H2.5V12M2.5 17.5l6-6';
+  const ICON_SLIDERS = 'M2.5 5h15M2.5 10h15M2.5 15h15M7 3v4M13 8v4M6 13v4';
+  let enteredFs = false;
+  function setClean(on) {
+    clean = on;
+    app.classList.toggle('clean', on);
+    cleanBtn.setAttribute('aria-pressed', String(on));
+    cleanBtn.setAttribute('aria-label', on ? 'Show controls' : 'Picture only');
+    cleanBtn.title = cleanBtn.getAttribute('aria-label');
+    $('cleanIcon').setAttribute('d', on ? ICON_SLIDERS : ICON_EXPAND);
+    $('help').hidden = true;
+    if (on && !document.fullscreenElement && document.fullscreenEnabled && !installedFull) {
+      document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => { enteredFs = true; }).catch(() => {});
+    } else if (!on && enteredFs) {
+      enteredFs = false;
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    }
+    updateButtons();
+    placeThirds();
+  }
+  cleanBtn.addEventListener('click', () => setClean(!clean));
+  document.addEventListener('keydown', e => {
+    if (e.target.closest && e.target.closest('input, textarea')) return;
+    if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) setClean(!clean);
+    else if (e.key === 'Escape' && clean) setClean(false);
+  });
+  // leaving full screen with the back gesture also brings the controls back
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && enteredFs) { enteredFs = false; if (clean) setClean(false); }
   });
 
   // hold to compare with colour

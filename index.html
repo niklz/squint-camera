@@ -147,8 +147,11 @@
     max-width: calc(100% - 32px); text-align: center;
   }
   @media (max-width: 380px) {
-    .setting { grid-template-columns: 1fr; gap: 4px; }
+    .setting { grid-template-columns: 58px 1fr; gap: 6px; }
     .actions { grid-template-columns: repeat(2, 1fr); }
+  }
+  @media (max-width: 340px) {
+    .setting { grid-template-columns: 1fr; gap: 4px; }
   }
 
   /* rule-of-thirds overlay, sized to the picture by script */
@@ -258,6 +261,16 @@
         </div>
       </div>
       <div class="setting">
+        <span class="lbl" id="colourLbl">Colour</span>
+        <div class="seg" role="group" aria-labelledby="colourLbl" id="colourSeg">
+          <button data-v="off" aria-label="Colour off (greys)">Off</button>
+          <button data-v="smooth" aria-label="Smooth colour">Smooth</button>
+          <button data-v="6" aria-label="6 colours">6</button>
+          <button data-v="9" aria-label="9 colours">9</button>
+          <button data-v="12" aria-label="12 colours">12</button>
+        </div>
+      </div>
+      <div class="setting">
         <span class="lbl" id="valuesLbl">Values</span>
         <div class="seg" role="group" aria-labelledby="valuesLbl" id="valuesSeg">
           <button data-v="0">Smooth</button>
@@ -277,7 +290,7 @@
       <p class="wash-note" id="washNote" hidden></p>
       <div class="actions">
         <button class="btn" id="liveBtn">Camera</button>
-        <button class="btn" id="holdBtn" aria-label="Hold to see colour">Hold: colour</button>
+        <button class="btn" id="holdBtn" aria-label="Hold to see the original">Hold: original</button>
         <label class="btn" for="photo" tabindex="0" id="photoBtn">Photo</label>
         <button class="btn" id="saveBtn">Save PNG</button>
       </div>
@@ -298,7 +311,8 @@
         <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
         <li><strong>Washes</strong> splits the values into the layers you'd paint, light to dark. Value 1 is the paper you leave white. Wash 1 shows everywhere that gets the first wash; each later wash covers only the darker values, with earlier washes faded underneath. 4 values gives paper plus light, mid and dark washes. <strong>Lines</strong> shows just the edges of the value shapes, for drawing up. Save PNG saves whichever wash is showing.</li>
         <li><strong>Freeze</strong> holds the frame and redraws it in more detail. <strong>Save PNG</strong> keeps it.</li>
-        <li>Press and hold <strong>Hold: colour</strong> to compare with the real colours.</li>
+        <li><strong>Colour</strong> squints the colours too. Smooth blends neighbouring hues; 6, 9 or 12 groups the picture into that many flat colour patches, shown light to dark in the strip below, sized by how much of the picture each covers. With Values on, each colour keeps its value step and the strip numbers each colour's value. Washes then show each area in its own colour at that wash's value. Camera colours shift with the light, so a frozen frame or photo gives steadier colours.</li>
+        <li>Press and hold <strong>Hold: original</strong> to compare with the unsimplified picture.</li>
         <li>On a computer, drag a photo onto the page or paste one with Ctrl+V.</li>
         <li>The arrows button at the top left of the picture switches to <strong>picture only</strong>: the controls hide and the picture fills the screen, with a Freeze button at the bottom. Tap the same corner (or press Esc) to bring the controls back. On a keyboard, F toggles it.</li>
         <li>The grid button at the top right of the picture shows <strong>rule of thirds</strong> lines for composing. They aren't included in saved images.</li>
@@ -337,12 +351,13 @@
   if (![0, 3, 4, 5].includes(+settings.levels)) settings.levels = 0;
   settings.levels = +settings.levels;
   settings.thirds = settings.thirds === true;
+  if (!['off', 'smooth', '6', '9', '12'].includes(settings.colour)) settings.colour = 'off';
   settings.layer = String(settings.layer || 'all');
   if (!(settings.layer === 'all' || settings.layer === 'lines' || +settings.layer >= 1) || !settings.levels) settings.layer = 'all';
 
   let mode = 'sample';           // sample | live | frozen | photo
   let stream = null, holding = false, stats = null, prevMed = null, prevDims = '';
-  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0, clean = false, stillCache = null;
+  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0, clean = false, stillCache = null, palette = null;
 
   // ---------- image pipeline ----------
   function percentileEnds(g, plo, phi) {
@@ -404,6 +419,121 @@
     }
   }
 
+  // ---------- colour (OKLab, so lightness and hue behave like the eye sees them) ----------
+  const SRGB2LIN = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; SRGB2LIN[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+  const LIN2SRGB = new Uint8Array(4096);
+  for (let i = 0; i < 4096; i++) { const x = i / 4095; LIN2SRGB[i] = Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055)); }
+  const GREY_L = new Float32Array(256);                     // OKLab lightness of each grey 0..255
+  for (let i = 0; i < 256; i++) GREY_L[i] = Math.cbrt(SRGB2LIN[i]);
+  const toSrgb = x => x <= 0 ? 0 : x >= 1 ? 255 : LIN2SRGB[(x * 4095 + 0.5) | 0];
+
+  function labToRgb(L, a, b, d, o) {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    d[o] = toSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s);
+    d[o + 1] = toSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s);
+    d[o + 2] = toSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+    d[o + 3] = 255;
+  }
+  function labToCss(L, a, b) { const t = new Uint8Array(4); labToRgb(L, a, b, t, 0); return `rgb(${t[0]},${t[1]},${t[2]})`; }
+
+  function boxBlur(src, w, h, r) { // running-sum box blur, edges clamped; returns a new array
+    const tmp = new Float32Array(w * h), out = new Float32Array(w * h), span = 2 * r + 1, wm = w - 1, hm = h - 1;
+    for (let y = 0; y < h; y++) {
+      const b = y * w; let acc = 0;
+      for (let x = -r; x <= r; x++) acc += src[b + (x < 0 ? 0 : x > wm ? wm : x)];
+      for (let x = 0; x < w; x++) {
+        tmp[b + x] = acc / span;
+        const xa = x + r + 1, xr = x - r;
+        acc += src[b + (xa > wm ? wm : xa)] - src[b + (xr < 0 ? 0 : xr)];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      let acc = 0;
+      for (let y = -r; y <= r; y++) acc += tmp[(y < 0 ? 0 : y > hm ? hm : y) * w + x];
+      for (let y = 0; y < h; y++) {
+        out[y * w + x] = acc / span;
+        const ya = y + r + 1, yr = y - r;
+        acc += tmp[(ya > hm ? hm : ya) * w + x] - tmp[(yr < 0 ? 0 : yr) * w + x];
+      }
+    }
+    return out;
+  }
+
+  function mulberry(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+  // group pixels into K colours. Hue counts double so different colours of the same value stay apart.
+  let prevCentres = null;
+  function kmeans(L, A, B, n, K, live) {
+    const CW2 = 4, step = Math.max(1, Math.floor(n / (live ? 4000 : 12000))), S = [];
+    for (let i = step >> 1; i < n; i += step) S.push(i);
+    const dist = (i, C, c) => { const dl = L[i] - C[c * 3], da = A[i] - C[c * 3 + 1], db = B[i] - C[c * 3 + 2]; return dl * dl + CW2 * (da * da + db * db); };
+    let C;
+    if (live && prevCentres && prevCentres.length === K * 3) C = Float32Array.from(prevCentres);
+    else { // k-means++ seeding, fixed seed so the same picture gives the same colours
+      const rnd = mulberry(7); C = new Float32Array(K * 3);
+      const first = S[(rnd() * S.length) | 0]; C[0] = L[first]; C[1] = A[first]; C[2] = B[first];
+      const dmin = new Float32Array(S.length).fill(Infinity);
+      for (let c = 1; c < K; c++) {
+        let total = 0;
+        for (let j = 0; j < S.length; j++) { const dd = dist(S[j], C, c - 1); if (dd < dmin[j]) dmin[j] = dd; total += dmin[j]; }
+        let pick = rnd() * total, j = 0;
+        while (j < S.length - 1 && (pick -= dmin[j]) > 0) j++;
+        const p = S[j]; C[c * 3] = L[p]; C[c * 3 + 1] = A[p]; C[c * 3 + 2] = B[p];
+      }
+    }
+    const sum = new Float64Array(K * 3), cnt = new Uint32Array(K);
+    const nearest = i => { let best = 0, bd = Infinity; for (let c = 0; c < K; c++) { const dd = dist(i, C, c); if (dd < bd) { bd = dd; best = c; } } return best; };
+    for (let it = 0, iters = live ? 3 : 15; it < iters; it++) {
+      sum.fill(0); cnt.fill(0);
+      for (const i of S) { const c = nearest(i); sum[c * 3] += L[i]; sum[c * 3 + 1] += A[i]; sum[c * 3 + 2] += B[i]; cnt[c]++; }
+      for (let c = 0; c < K; c++) if (cnt[c]) { C[c * 3] = sum[c * 3] / cnt[c]; C[c * 3 + 1] = sum[c * 3 + 1] / cnt[c]; C[c * 3 + 2] = sum[c * 3 + 2] / cnt[c]; }
+    }
+    prevCentres = C;
+    const labels = new Uint8Array(n), used = new Uint32Array(K);
+    for (let i = 0; i < n; i++) { const c = nearest(i); labels[i] = c; used[c]++; }
+    return { C, labels, used };
+  }
+
+  let prevA = null, prevB = null, prevColDims = '';
+  function computeColour(d, m, w, h, k, live) {
+    const n = w * h, A = new Float32Array(n), B = new Float32Array(n);
+    for (let i = 0, o = 0; i < n; i++, o += 4) {
+      const r = SRGB2LIN[d[o]], g = SRGB2LIN[d[o + 1]], bl = SRGB2LIN[d[o + 2]];
+      const l_ = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl);
+      const m_ = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl);
+      const s_ = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl);
+      A[i] = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+      B[i] = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+    }
+    // squint the colour too: blend hues over a neighbourhood a little smaller than the value smoothing
+    const rc = Math.max(1, Math.round((k - 1) / 2 * 0.6));
+    let a = boxBlur(boxBlur(A, w, h, rc), w, h, rc), b = boxBlur(boxBlur(B, w, h, rc), w, h, rc);
+    if (live) {
+      const dims = w + 'x' + h;
+      if (prevA && prevColDims === dims) for (let i = 0; i < n; i++) { a[i] = (a[i] + prevA[i]) * 0.5; b[i] = (b[i] + prevB[i]) * 0.5; }
+      prevA = a; prevB = b; prevColDims = dims;
+    }
+    const K = settings.colour === 'smooth' ? 0 : +settings.colour;
+    if (!K) return { a, b, L: null, palette: null };
+    const Lm = new Float32Array(n);
+    for (let i = 0; i < n; i++) Lm[i] = GREY_L[m[i]];
+    const { C, labels, used } = kmeans(Lm, a, b, n, K, live);
+    const oL = new Float32Array(n), oa = new Float32Array(n), ob = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const c = labels[i] * 3; oL[i] = C[c]; oa[i] = C[c + 1]; ob[i] = C[c + 2]; }
+    const palette = [];
+    for (let c = 0; c < K; c++) if (used[c]) palette.push({ L: C[c * 3], a: C[c * 3 + 1], b: C[c * 3 + 2], share: used[c] / n });
+    palette.sort((p, q) => q.L - p.L);                       // lightest first, like the value scale
+    return { a: oa, b: ob, L: oL, palette };
+  }
+
+  function paintColour(m, col, d, n) {
+    for (let i = 0; i < n; i++) labToRgb(col.L ? col.L[i] : GREY_L[m[i]], col.a[i], col.b[i], d, i * 4);
+  }
+
   function levelValue(band, n) { return Math.round(HI - band * (HI - LO) / (n - 1)); } // band 0 = lightest
   // value band for every pixel: 0 = lightest (paper) ... n-1 = darkest
   function toBands(g, n) {
@@ -419,10 +549,12 @@
   const PAPER = 242;                       // white paper in the wash views
   const TINT = [64, 92, 196];              // the wash to paint now (a light ultramarine)
   const EDGE = [28, 42, 120];              // its outline
-  function paintBands(b, n, d, w, h) {
+  const TINT_CHROMA2 = 0.035 * 0.035;      // OKLab chroma² above which a value-1 area counts as coloured, not paper
+  function paintBands(b, n, d, w, h, col) {
     const L = settings.layer;
     if (L === 'all' || !L) {
       const lut = []; for (let i = 0; i < n; i++) lut[i] = levelValue(i, n);
+      if (col) { for (let j = 0; j < b.length; j++) labToRgb(GREY_L[lut[b[j]]], col.a[j], col.b[j], d, j * 4); return; }
       for (let i = 0, j = 0; j < b.length; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = lut[b[j]]; d[i + 3] = 255; }
       return;
     }
@@ -442,6 +574,27 @@
       const prev = Math.min(i, k - 1), base = prev === 0 ? PAPER : levelValue(prev, n);
       faded[i] = PAPER + (base - PAPER) * 0.5;
     }
+    if (col) { // colour: the wash area in its own local colours at this wash's value; earlier washes faded
+      const washL = GREY_L[levelValue(k, n)], paperL = GREY_L[levelValue(0, n)], t = new Uint8Array(4), N = w * h;
+      // light but clearly coloured areas (a lemon, a pale sky) aren't left as paper: they get a pale tint in wash 1
+      const tinted = i => b[i] === 0 && col.a[i] * col.a[i] + col.b[i] * col.b[i] > TINT_CHROMA2;
+      const inWash = new Uint8Array(N);
+      for (let i = 0; i < N; i++) inWash[i] = b[i] >= k || (k === 1 && tinted(i)) ? 1 : 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x, v = b[i], o = i * 4;
+        if (!inWash[i]) {
+          if (v === 0 && !tinted(i)) { d[o] = d[o + 1] = d[o + 2] = PAPER; }
+          else {
+            labToRgb(v === 0 ? paperL : GREY_L[levelValue(v, n)], col.a[i], col.b[i], t, 0);
+            d[o] = PAPER + (t[0] - PAPER) * 0.5; d[o + 1] = PAPER + (t[1] - PAPER) * 0.5; d[o + 2] = PAPER + (t[2] - PAPER) * 0.5;
+          }
+        } else if ((x > 0 && !inWash[i - 1]) || (x < w - 1 && !inWash[i + 1]) || (y > 0 && !inWash[i - w]) || (y < h - 1 && !inWash[i + w])) {
+          d[o] = d[o + 1] = d[o + 2] = 40;
+        } else labToRgb(v === 0 ? paperL : washL, col.a[i], col.b[i], d, o);
+        d[o + 3] = 255;
+      }
+      return;
+    }
     const a = 0.55;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, v = b[i], o = i * 4, f = faded[v];
@@ -457,12 +610,13 @@
     }
   }
 
-  function finish(m, w, h, live, px) {
+  function finish(m, w, h, live, px, col) {
     const d = px.data, n = w * h;
-    if (settings.levels) paintBands(toBands(m, settings.levels), settings.levels, d, w, h);
+    if (settings.levels) paintBands(toBands(m, settings.levels), settings.levels, d, w, h, col);
     else {
       if (!live) soften(m, w, h);
-      for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
+      if (col) paintColour(m, col, d, n);
+      else for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
     }
     if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
     vctx.putImageData(px, 0, 0);
@@ -496,8 +650,14 @@
       if (prevMed && prevDims === dims) for (let i = 0; i < n; i++) m[i] = (m[i] + prevMed[i] + 1) >> 1;
       prevMed = m.slice(); prevDims = dims;
     }
-    if (!live) stillCache = { m: m.slice(), w, h };   // lets value and wash changes redraw instantly
-    finish(m, w, h, live, px);
+    let col = null;
+    if (settings.colour !== 'off') {
+      col = computeColour(d, m, w, h, k, live);
+      palette = col.palette;
+    } else palette = null;
+    renderScale();
+    if (!live) stillCache = { m: m.slice(), w, h, col };   // lets value and wash changes redraw instantly
+    finish(m, w, h, live, px, col);
   }
 
   // ---------- rule of thirds ----------
@@ -553,8 +713,8 @@
 
   function repaintStill() {
     if (!stillCache) return renderStill();
-    const { m, w, h } = stillCache;
-    finish(m.slice(), w, h, false, new ImageData(w, h));
+    const { m, w, h, col } = stillCache;
+    finish(m.slice(), w, h, false, new ImageData(w, h), col);
     stillOut.width = w; stillOut.height = h;
     stillOut.getContext('2d').drawImage(view, 0, 0);
     updateStatus();
@@ -769,15 +929,38 @@
   function updateStatus() {
     const squint = `${settings.squint} squint (${lastK}px)`;
     let vals = settings.levels ? `${settings.levels} values` : 'smooth';
+    if (settings.colour === 'smooth') vals = 'colour · ' + vals;
+    else if (settings.colour !== 'off') vals = `${settings.colour} colours · ` + vals;
     if (settings.levels && settings.layer === 'lines') vals += ' · lines';
     else if (settings.levels && settings.layer !== 'all') vals += ` · wash ${settings.layer}/${settings.levels - 1}`;
     const label = { sample: 'Sample scene', live: `Live · ${fps ? fps.toFixed(0) : '–'} fps`, frozen: 'Frozen frame', photo: 'Photo' }[mode];
     $('status').textContent = `${label} · ${vals} · ${squint}`;
   }
 
+  function bandOf(v, n) { const t = v < LO ? 0 : v > HI ? HI - LO : v - LO; return n - 1 - Math.min(n - 1, Math.floor(t * n / (HI - LO + 1))); }
+
   function renderScale() {
     const box = $('swatches');
     box.textContent = '';
+    if (palette && palette.length) { // colour groups, light to dark, width by how much of the picture they cover
+      box.style.background = '';
+      const n = settings.levels, k = +settings.layer;
+      for (const p of palette) {
+        const sp = document.createElement('span');
+        sp.style.background = labToCss(p.L, p.a, p.b);
+        sp.style.flex = `${0.5 + p.share * 6} 1 0`;
+        sp.style.color = p.L > 0.65 ? '#111' : '#eee';
+        sp.title = `${Math.round(p.share * 100)}% of the picture`;
+        if (n) {
+          const band = bandOf(toSrgb(p.L * p.L * p.L), n);
+          sp.textContent = band + 1;
+          const paleColour = band === 0 && p.a * p.a + p.b * p.b > TINT_CHROMA2;
+          if (k >= 1 && (band >= k || (k === 1 && paleColour))) sp.classList.add('in-wash');
+        }
+        box.appendChild(sp);
+      }
+      return;
+    }
     if (!settings.levels) {
       box.style.background = `linear-gradient(90deg, rgb(${HI},${HI},${HI}), rgb(${LO},${LO},${LO}))`;
       return;
@@ -803,7 +986,10 @@
     const k = +L, range = k + 1 === n ? `value ${n}` : `values ${k + 1}–${n}`;
     const strong = document.createElement('b');
     strong.textContent = `Wash ${k} of ${n - 1}:`;
-    note.append(strong, ` paint the blue area (${range}). Value 1 stays white paper.` + (k > 1 ? ' Earlier washes show faded.' : ''));
+    const where = settings.colour === 'off' ? 'the blue area' : 'the outlined, full-strength area';
+    const paper = settings.colour === 'off' ? ' Value 1 stays white paper.'
+      : k === 1 ? ' Value 1 stays white paper, apart from pale colours, which get a light tint now.' : ' Value 1 stays white paper.';
+    note.append(strong, ` paint ${where} (${range}).` + paper + (k > 1 ? ' Earlier washes show faded.' : ''));
   }
 
   function saveSettings() { try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {} }
@@ -826,6 +1012,11 @@
     return sync;
   }
   bindSeg('squintSeg', 'squint', v => v, () => { prevMed = null; refresh(true); });
+  bindSeg('colourSeg', 'colour', v => v, () => {
+    prevCentres = null; prevA = null;
+    if (settings.colour === 'off') { palette = null; renderScale(); }
+    renderWashNote(); refresh(true);
+  });
   const syncValues = bindSeg('valuesSeg', 'levels', v => +v, () => {
     if (!settings.levels) settings.layer = 'all';
     buildLayerSeg(); renderScale(); renderWashNote(); refresh(false);
@@ -956,7 +1147,8 @@
     if (!blob) return toast("Couldn't make the image.");
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
     const layerPart = !settings.levels || settings.layer === 'all' ? '' : settings.layer === 'lines' ? '-lines' : `-wash${settings.layer}`;
-    const name = `squint-${settings.squint}-${settings.levels ? settings.levels + 'values' : 'smooth'}${layerPart}-${stamp}.png`;
+    const colPart = settings.colour === 'off' ? '' : settings.colour === 'smooth' ? '-colour' : `-${settings.colour}colours`;
+    const name = `squint-${settings.squint}${colPart}-${settings.levels ? settings.levels + 'values' : 'smooth'}${layerPart}-${stamp}.png`;
     if (inViewer) {
       if (!downloads) return toast("Saving isn't available in this view.");
       try { await downloads.save({ filename: name, data: blob }); toast('Saved'); }

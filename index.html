@@ -108,6 +108,9 @@
   .swatches { display: flex; height: 18px; border-radius: 5px; overflow: hidden; border: 1px solid var(--line); }
   .swatches span { flex: 1; display: flex; align-items: center; justify-content: center; font: 600 0.68rem var(--font-body); font-variant-numeric: tabular-nums; }
   .scale-ends { display: flex; justify-content: space-between; font-size: 0.7rem; color: var(--muted); }
+  .swatches span.in-wash { box-shadow: inset 0 -4px 0 var(--accent); }
+  .wash-note { margin: 0; font-size: 0.8rem; line-height: 1.4; color: var(--ink); }
+  .wash-note b { color: var(--accent); font-weight: 600; }
 
   .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .btn, .primary, .ghost {
@@ -263,10 +266,15 @@
           <button data-v="5">5</button>
         </div>
       </div>
+      <div class="setting">
+        <span class="lbl" id="layerLbl">Washes</span>
+        <div class="seg" role="group" aria-labelledby="layerLbl" id="layerSeg"></div>
+      </div>
       <div class="scale" aria-hidden="true">
         <div class="swatches" id="swatches"></div>
         <div class="scale-ends"><span>lightest (paper)</span><span>darkest</span></div>
       </div>
+      <p class="wash-note" id="washNote" hidden></p>
       <div class="actions">
         <button class="btn" id="liveBtn">Camera</button>
         <button class="btn" id="holdBtn" aria-label="Hold to see colour">Hold: colour</button>
@@ -288,6 +296,7 @@
         <li><strong>Start camera</strong> and allow camera access. It uses the back camera.</li>
         <li><strong>Squint</strong> sets how much detail melts away. Strong shows only the biggest shapes.</li>
         <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
+        <li><strong>Washes</strong> splits the values into the layers you'd paint, light to dark. Value 1 is the paper you leave white. Wash 1 shows everywhere that gets the first wash; each later wash covers only the darker values, with earlier washes faded underneath. 4 values gives paper plus light, mid and dark washes. <strong>Lines</strong> shows just the edges of the value shapes, for drawing up. Save PNG saves whichever wash is showing.</li>
         <li><strong>Freeze</strong> holds the frame and redraws it in more detail. <strong>Save PNG</strong> keeps it.</li>
         <li>Press and hold <strong>Hold: colour</strong> to compare with the real colours.</li>
         <li>On a computer, drag a photo onto the page or paste one with Ctrl+V.</li>
@@ -328,10 +337,12 @@
   if (![0, 3, 4, 5].includes(+settings.levels)) settings.levels = 0;
   settings.levels = +settings.levels;
   settings.thirds = settings.thirds === true;
+  settings.layer = String(settings.layer || 'all');
+  if (!(settings.layer === 'all' || settings.layer === 'lines' || +settings.layer >= 1) || !settings.levels) settings.layer = 'all';
 
   let mode = 'sample';           // sample | live | frozen | photo
   let stream = null, holding = false, stats = null, prevMed = null, prevDims = '';
-  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0, clean = false;
+  let lastT = 0, fps = 0, lastK = 0, wakeLock = null, renderToken = 0, clean = false, stillCache = null;
 
   // ---------- image pipeline ----------
   function percentileEnds(g, plo, phi) {
@@ -394,14 +405,67 @@
   }
 
   function levelValue(band, n) { return Math.round(HI - band * (HI - LO) / (n - 1)); } // band 0 = lightest
-  function posterize(g, n) {
-    const lut = new Uint8Array(256);
+  // value band for every pixel: 0 = lightest (paper) ... n-1 = darkest
+  function toBands(g, n) {
+    const lut = new Uint8Array(256), out = new Uint8Array(g.length);
     for (let v = 0; v < 256; v++) {
       const t = v < LO ? 0 : v > HI ? HI - LO : v - LO;
-      const fromDark = Math.min(n - 1, Math.floor(t * n / (HI - LO + 1)));
-      lut[v] = levelValue(n - 1 - fromDark, n);
+      lut[v] = n - 1 - Math.min(n - 1, Math.floor(t * n / (HI - LO + 1)));
     }
-    for (let i = 0; i < g.length; i++) g[i] = lut[g[i]];
+    for (let i = 0; i < g.length; i++) out[i] = lut[g[i]];
+    return out;
+  }
+
+  const PAPER = 242;                       // white paper in the wash views
+  const TINT = [64, 92, 196];              // the wash to paint now (a light ultramarine)
+  const EDGE = [28, 42, 120];              // its outline
+  function paintBands(b, n, d, w, h) {
+    const L = settings.layer;
+    if (L === 'all' || !L) {
+      const lut = []; for (let i = 0; i < n; i++) lut[i] = levelValue(i, n);
+      for (let i = 0, j = 0; j < b.length; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = lut[b[j]]; d[i + 3] = 255; }
+      return;
+    }
+    if (L === 'lines') {
+      const thick = Math.max(w, h) > 600;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x, v = b[i];
+        let e = (x < w - 1 && b[i + 1] !== v) || (y < h - 1 && b[i + w] !== v);
+        if (thick && !e) e = (x > 0 && b[i - 1] !== v) || (y > 0 && b[i - w] !== v);
+        const o = i * 4; d[o] = d[o + 1] = d[o + 2] = e ? 35 : PAPER; d[o + 3] = 255;
+      }
+      return;
+    }
+    // wash k: paint every band >= k. Earlier washes show faded underneath.
+    const k = Math.min(+L, n - 1), faded = [];
+    for (let i = 0; i < n; i++) {
+      const prev = Math.min(i, k - 1), base = prev === 0 ? PAPER : levelValue(prev, n);
+      faded[i] = PAPER + (base - PAPER) * 0.5;
+    }
+    const a = 0.55;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, v = b[i], o = i * 4, f = faded[v];
+      if (v < k) { d[o] = d[o + 1] = d[o + 2] = f; }
+      else if ((x > 0 && b[i - 1] < k) || (x < w - 1 && b[i + 1] < k) || (y > 0 && b[i - w] < k) || (y < h - 1 && b[i + w] < k)) {
+        d[o] = EDGE[0]; d[o + 1] = EDGE[1]; d[o + 2] = EDGE[2];
+      } else {
+        d[o] = f * (1 - a) + (f * TINT[0] / 255) * a;
+        d[o + 1] = f * (1 - a) + (f * TINT[1] / 255) * a;
+        d[o + 2] = f * (1 - a) + (f * TINT[2] / 255) * a;
+      }
+      d[o + 3] = 255;
+    }
+  }
+
+  function finish(m, w, h, live, px) {
+    const d = px.data, n = w * h;
+    if (settings.levels) paintBands(toBands(m, settings.levels), settings.levels, d, w, h);
+    else {
+      if (!live) soften(m, w, h);
+      for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
+    }
+    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
+    vctx.putImageData(px, 0, 0);
   }
 
   function simplify(src, sw, sh, edge, live) {
@@ -432,12 +496,8 @@
       if (prevMed && prevDims === dims) for (let i = 0; i < n; i++) m[i] = (m[i] + prevMed[i] + 1) >> 1;
       prevMed = m.slice(); prevDims = dims;
     }
-    if (settings.levels) posterize(m, settings.levels);
-    else if (!live) soften(m, w, h);
-
-    for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
-    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
-    vctx.putImageData(px, 0, 0);
+    if (!live) stillCache = { m: m.slice(), w, h };   // lets value and wash changes redraw instantly
+    finish(m, w, h, live, px);
   }
 
   // ---------- rule of thirds ----------
@@ -489,6 +549,15 @@
         resolve(true);
       }), 20);
     });
+  }
+
+  function repaintStill() {
+    if (!stillCache) return renderStill();
+    const { m, w, h } = stillCache;
+    finish(m.slice(), w, h, false, new ImageData(w, h));
+    stillOut.width = w; stillOut.height = h;
+    stillOut.getContext('2d').drawImage(view, 0, 0);
+    updateStatus();
   }
 
   function showStillResult() {
@@ -699,7 +768,9 @@
 
   function updateStatus() {
     const squint = `${settings.squint} squint (${lastK}px)`;
-    const vals = settings.levels ? `${settings.levels} values` : 'smooth';
+    let vals = settings.levels ? `${settings.levels} values` : 'smooth';
+    if (settings.levels && settings.layer === 'lines') vals += ' · lines';
+    else if (settings.levels && settings.layer !== 'all') vals += ` · wash ${settings.layer}/${settings.levels - 1}`;
     const label = { sample: 'Sample scene', live: `Live · ${fps ? fps.toFixed(0) : '–'} fps`, frozen: 'Frozen frame', photo: 'Photo' }[mode];
     $('status').textContent = `${label} · ${vals} · ${squint}`;
   }
@@ -712,29 +783,77 @@
       return;
     }
     box.style.background = '';
-    for (let b = 0; b < settings.levels; b++) {
-      const v = levelValue(b, settings.levels), sp = document.createElement('span');
+    const n = settings.levels, k = +settings.layer;
+    for (let b = 0; b < n; b++) {
+      const v = levelValue(b, n), sp = document.createElement('span');
       sp.style.background = `rgb(${v},${v},${v})`;
       sp.style.color = v > 128 ? '#111' : '#eee';
       sp.textContent = b + 1;
+      if (k >= 1 && b >= k) sp.classList.add('in-wash');
       box.appendChild(sp);
     }
   }
 
-  function bindSeg(id, key, parse) {
+  function renderWashNote() {
+    const note = $('washNote'), L = settings.layer, n = settings.levels;
+    note.textContent = '';
+    if (!n || L === 'all') { note.hidden = true; return; }
+    note.hidden = false;
+    if (L === 'lines') { note.textContent = 'Lines: the edges between value shapes, for drawing up.'; return; }
+    const k = +L, range = k + 1 === n ? `value ${n}` : `values ${k + 1}–${n}`;
+    const strong = document.createElement('b');
+    strong.textContent = `Wash ${k} of ${n - 1}:`;
+    note.append(strong, ` paint the blue area (${range}). Value 1 stays white paper.` + (k > 1 ? ' Earlier washes show faded.' : ''));
+  }
+
+  function saveSettings() { try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {} }
+  // heavy: the squint changed, so the smoothing must be redone; otherwise redraw from the cached result
+  function refresh(heavy) {
+    if (mode === 'live') updateStatus();
+    else if (heavy) renderStill();
+    else repaintStill();
+  }
+
+  function bindSeg(id, key, parse, onChange) {
     const seg = $(id);
     const sync = () => seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(parse(b.dataset.v) === settings[key])));
     seg.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       settings[key] = parse(b.dataset.v);
-      try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {}
-      sync(); renderScale(); prevMed = null;
-      if (mode !== 'live') renderStill(); else updateStatus();
+      saveSettings(); sync(); onChange();
     });
     sync();
+    return sync;
   }
-  bindSeg('squintSeg', 'squint', v => v);
-  bindSeg('valuesSeg', 'levels', v => +v);
+  bindSeg('squintSeg', 'squint', v => v, () => { prevMed = null; refresh(true); });
+  const syncValues = bindSeg('valuesSeg', 'levels', v => +v, () => {
+    if (!settings.levels) settings.layer = 'all';
+    buildLayerSeg(); renderScale(); renderWashNote(); refresh(false);
+  });
+
+  // washes: All, one button per wash (values minus the paper), Lines
+  const layerSeg = $('layerSeg');
+  function buildLayerSeg() {
+    const n = settings.levels || 4;
+    if (+settings.layer > n - 1) settings.layer = String(n - 1);
+    const opts = [['all', 'All', 'All values']];
+    for (let i = 1; i < n; i++) opts.push([String(i), String(i), `Wash ${i}`]);
+    opts.push(['lines', 'Lines', 'Outlines of the value shapes']);
+    layerSeg.textContent = '';
+    for (const [v, text, label] of opts) {
+      const b = document.createElement('button');
+      b.dataset.v = v; b.textContent = text; b.setAttribute('aria-label', label);
+      b.setAttribute('aria-pressed', String(settings.layer === v));
+      layerSeg.appendChild(b);
+    }
+  }
+  layerSeg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    settings.layer = b.dataset.v;
+    if (settings.layer !== 'all' && !settings.levels) { settings.levels = 4; syncValues(); }  // washes need value steps
+    saveSettings(); buildLayerSeg(); renderScale(); renderWashNote(); refresh(false);
+  });
+  buildLayerSeg(); renderWashNote();
 
   const thirdsBtn = $('thirdsBtn');
   thirdsBtn.setAttribute('aria-pressed', String(settings.thirds));
@@ -836,7 +955,8 @@
     const blob = await new Promise(r => (stillOut.width ? stillOut : view).toBlob(r, 'image/png'));
     if (!blob) return toast("Couldn't make the image.");
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    const name = `squint-${settings.squint}-${settings.levels ? settings.levels + 'values' : 'smooth'}-${stamp}.png`;
+    const layerPart = !settings.levels || settings.layer === 'all' ? '' : settings.layer === 'lines' ? '-lines' : `-wash${settings.layer}`;
+    const name = `squint-${settings.squint}-${settings.levels ? settings.levels + 'values' : 'smooth'}${layerPart}-${stamp}.png`;
     if (inViewer) {
       if (!downloads) return toast("Saving isn't available in this view.");
       try { await downloads.save({ filename: name, data: blob }); toast('Saved'); }

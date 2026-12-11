@@ -309,9 +309,9 @@
         <li><strong>Start camera</strong> and allow camera access. It uses the back camera.</li>
         <li><strong>Squint</strong> sets how much detail melts away. Strong shows only the biggest shapes.</li>
         <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
-        <li><strong>Washes</strong> splits the values into the layers you'd paint, light to dark. Value 1 is the paper you leave white. Wash 1 shows everywhere that gets the first wash; each later wash covers only the darker values, with earlier washes faded underneath. 4 values gives paper plus light, mid and dark washes. <strong>Lines</strong> shows just the edges of the value shapes, for drawing up. Save PNG saves whichever wash is showing.</li>
+        <li><strong>Washes</strong> splits the values into the layers you'd paint, light to dark. Value 1 is the paper you leave white. Tap 1, 2, 3 to switch each wash on or off: the ones on stack like glazes, each darkening what's under it, and the top one is outlined in blue. Build up 1, then 1 + 2, then 1 + 2 + 3 to rehearse a painting. All shows every wash (the finished value plan). 4 values gives paper plus light, mid and dark washes. Wash shapes are smoothed and simplified more as you squint harder. <strong>Lines</strong> adds the edges of every value shape for drawing up; with no washes on it's a plain line drawing. Save PNG saves what's showing.</li>
         <li><strong>Freeze</strong> holds the frame and redraws it in more detail. <strong>Save PNG</strong> keeps it.</li>
-        <li><strong>Colour</strong> squints the colours too. Smooth blends neighbouring hues; 6, 9 or 12 groups the picture into that many flat colour patches, shown light to dark in the strip below, sized by how much of the picture each covers. With Values on, each colour keeps its value step and the strip numbers each colour's value. Washes then show each area in its own colour at that wash's value. Camera colours shift with the light, so a frozen frame or photo gives steadier colours.</li>
+        <li><strong>Colour</strong> squints the colours too. Smooth blends neighbouring hues; 6, 9 or 12 groups the picture into that many flat colour patches, shown light to dark in the strip below, sized by how much of the picture each covers. With Values on, each colour keeps its value step and the strip numbers each colour's value. Washes then lay each area's own colour, getting stronger with each wash. Camera colours shift with the light, so a frozen frame or photo gives steadier colours.</li>
         <li>Press and hold <strong>Hold: original</strong> to compare with the unsimplified picture.</li>
         <li>On a computer, drag a photo onto the page or paste one with Ctrl+V.</li>
         <li>The arrows button at the top left of the picture switches to <strong>picture only</strong>: the controls hide and the picture fills the screen, with a Freeze button at the bottom. Tap the same corner (or press Esc) to bring the controls back. On a keyboard, F toggles it.</li>
@@ -352,8 +352,9 @@
   settings.levels = +settings.levels;
   settings.thirds = settings.thirds === true;
   if (!['off', 'smooth', '6', '9', '12'].includes(settings.colour)) settings.colour = 'off';
-  settings.layer = String(settings.layer || 'all');
-  if (!(settings.layer === 'all' || settings.layer === 'lines' || +settings.layer >= 1) || !settings.levels) settings.layer = 'all';
+  settings.hidden = Array.isArray(settings.hidden) ? settings.hidden.filter(x => Number.isInteger(x) && x >= 1 && x <= 4) : [];
+  settings.lines = settings.lines === true;
+  delete settings.layer;
 
   let mode = 'sample';           // sample | live | frozen | photo
   let stream = null, holding = false, stats = null, prevMed = null, prevDims = '';
@@ -547,79 +548,135 @@
   }
 
   const PAPER = 242;                       // white paper in the wash views
-  const TINT = [64, 92, 196];              // the wash to paint now (a light ultramarine)
-  const EDGE = [28, 42, 120];              // its outline
+  const EDGE = 'rgb(52,82,200)';           // outline of the wash on top (ultramarine)
+  const LINE = 'rgb(28,28,28)';            // drawing-up lines
+  const SHAPE_SMOOTH = 0.5;                // wash-shape smoothing radius, as a share of the squint radius
   const TINT_CHROMA2 = 0.035 * 0.035;      // OKLab chroma² above which a value-1 area counts as coloured, not paper
-  function paintBands(b, n, d, w, h, col) {
-    const L = settings.layer;
-    if (L === 'all' || !L) {
-      const lut = []; for (let i = 0; i < n; i++) lut[i] = levelValue(i, n);
-      if (col) { for (let j = 0; j < b.length; j++) labToRgb(GREY_L[lut[b[j]]], col.a[j], col.b[j], d, j * 4); return; }
-      for (let i = 0, j = 0; j < b.length; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = lut[b[j]]; d[i + 3] = 255; }
-      return;
-    }
-    if (L === 'lines') {
-      const thick = Math.max(w, h) > 600;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const i = y * w + x, v = b[i];
-        let e = (x < w - 1 && b[i + 1] !== v) || (y < h - 1 && b[i + w] !== v);
-        if (thick && !e) e = (x > 0 && b[i - 1] !== v) || (y > 0 && b[i - w] !== v);
-        const o = i * 4; d[o] = d[o + 1] = d[o + 2] = e ? 35 : PAPER; d[o + 3] = 255;
-      }
-      return;
-    }
-    // wash k: paint every band >= k. Earlier washes show faded underneath.
-    const k = Math.min(+L, n - 1), faded = [];
-    for (let i = 0; i < n; i++) {
-      const prev = Math.min(i, k - 1), base = prev === 0 ? PAPER : levelValue(prev, n);
-      faded[i] = PAPER + (base - PAPER) * 0.5;
-    }
-    if (col) { // colour: the wash area in its own local colours at this wash's value; earlier washes faded
-      const washL = GREY_L[levelValue(k, n)], paperL = GREY_L[levelValue(0, n)], t = new Uint8Array(4), N = w * h;
-      // light but clearly coloured areas (a lemon, a pale sky) aren't left as paper: they get a pale tint in wash 1
-      const tinted = i => b[i] === 0 && col.a[i] * col.a[i] + col.b[i] * col.b[i] > TINT_CHROMA2;
-      const inWash = new Uint8Array(N);
-      for (let i = 0; i < N; i++) inWash[i] = b[i] >= k || (k === 1 && tinted(i)) ? 1 : 0;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const i = y * w + x, v = b[i], o = i * 4;
-        if (!inWash[i]) {
-          if (v === 0 && !tinted(i)) { d[o] = d[o + 1] = d[o + 2] = PAPER; }
-          else {
-            labToRgb(v === 0 ? paperL : GREY_L[levelValue(v, n)], col.a[i], col.b[i], t, 0);
-            d[o] = PAPER + (t[0] - PAPER) * 0.5; d[o + 1] = PAPER + (t[1] - PAPER) * 0.5; d[o + 2] = PAPER + (t[2] - PAPER) * 0.5;
-          }
-        } else if ((x > 0 && !inWash[i - 1]) || (x < w - 1 && !inWash[i + 1]) || (y > 0 && !inWash[i - w]) || (y < h - 1 && !inWash[i + w])) {
-          d[o] = d[o + 1] = d[o + 2] = 40;
-        } else labToRgb(v === 0 ? paperL : washL, col.a[i], col.b[i], d, o);
-        d[o + 3] = 255;
-      }
-      return;
-    }
-    const a = 0.55;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const i = y * w + x, v = b[i], o = i * 4, f = faded[v];
-      if (v < k) { d[o] = d[o + 1] = d[o + 2] = f; }
-      else if ((x > 0 && b[i - 1] < k) || (x < w - 1 && b[i + 1] < k) || (y > 0 && b[i - w] < k) || (y < h - 1 && b[i + w] < k)) {
-        d[o] = EDGE[0]; d[o + 1] = EDGE[1]; d[o + 2] = EDGE[2];
-      } else {
-        d[o] = f * (1 - a) + (f * TINT[0] / 255) * a;
-        d[o + 1] = f * (1 - a) + (f * TINT[1] / 255) * a;
-        d[o + 2] = f * (1 - a) + (f * TINT[2] / 255) * a;
-      }
-      d[o + 3] = 255;
-    }
+
+  // which washes are showing: 1..n-1, minus any the viewer switched off
+  function visibleWashes(n) { const v = []; for (let k = 1; k < n; k++) if (!settings.hidden.includes(k)) v.push(k); return v; }
+  // the wash outlined in blue: the top one showing, unless all are showing (then it's the finished value plan)
+  function topWash(n) { const v = visibleWashes(n); return v.length && v.length < n - 1 ? v[v.length - 1] : 0; }
+
+  function labToLin(L, a, b, out, o) {
+    const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+    const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+    const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+    const l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+    const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+    const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+    const bl = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+    out[o] = r < 1e-4 ? 1e-4 : r > 1 ? 1 : r; out[o + 1] = g < 1e-4 ? 1e-4 : g > 1 ? 1 : g; out[o + 2] = bl < 1e-4 ? 1e-4 : bl > 1 ? 1 : bl;
   }
 
-  function finish(m, w, h, live, px, col) {
+  // One soft mask per wash (1 inside, 0 outside). Each is blurred then re-sharpened, which rounds off jagged
+  // edges and drops specks smaller than the blur, and each wash sits inside the one before, like real glazes.
+  function washMasks(m, w, h, n, col, rs) {
+    const bands = toBands(m, n), N = w * h, masks = [], G = (4 * rs + 2) / 1.5, tinted = new Uint8Array(N);
+    if (col) for (let i = 0; i < N; i++) tinted[i] = bands[i] === 0 && col.a[i] * col.a[i] + col.b[i] * col.b[i] > TINT_CHROMA2 ? 1 : 0;
+    let prev = null;
+    for (let k = 1; k < n; k++) {
+      const raw = new Float32Array(N);
+      for (let i = 0; i < N; i++) raw[i] = bands[i] >= k || (k === 1 && tinted[i]) ? 1 : 0;
+      const s = boxBlur(boxBlur(raw, w, h, rs), w, h, rs);
+      for (let i = 0; i < N; i++) {
+        let a = (s[i] - 0.5) * G + 0.5;
+        a = a < 0 ? 0 : a > 1 ? 1 : a;
+        if (prev && a > prev[i]) a = prev[i];
+        s[i] = a;
+      }
+      masks.push(s); prev = s;
+    }
+    return { masks, tinted };
+  }
+
+  // Stack the visible washes on white paper. Each wash darkens what's under it by one value step, in linear
+  // light like a transparent glaze, so with every wash on you get the full value plan.
+  function paintLayers(m, w, h, col, d, k) {
+    const n = settings.levels, N = w * h, rs = Math.max(1, Math.round((k - 1) / 2 * SHAPE_SMOOTH));
+    const { masks, tinted } = washMasks(m, w, h, n, col, rs);
+    const vis = visibleWashes(n), paperLin = SRGB2LIN[PAPER];
+    if (!col) {
+      const lin = j => j === 0 ? paperLin : SRGB2LIN[levelValue(j, n)], T = [];
+      for (let j = 1; j < n; j++) T[j] = lin(j) / lin(j - 1);
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        let v = paperLin;
+        for (const j of vis) { const a = masks[j - 1][i]; if (a) v *= 1 + a * (T[j] - 1); }
+        d[o] = d[o + 1] = d[o + 2] = toSrgb(v); d[o + 3] = 255;
+      }
+    } else {
+      // colour: after wash j an area is its own local colour at value j (pale colours get their tint in wash 1)
+      const C = new Float32Array(3 * n), paperL = GREY_L[levelValue(0, n)], last = vis.length ? vis[vis.length - 1] : 0;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        const A = col.a[i], B = col.b[i];
+        C[0] = C[1] = C[2] = paperLin;
+        for (let j = 1; j <= last; j++) labToLin(j === 1 && tinted[i] ? paperL : GREY_L[levelValue(j, n)], A, B, C, j * 3);
+        let r = paperLin, g = paperLin, bl = paperLin;
+        for (const j of vis) {
+          const a = masks[j - 1][i]; if (!a) continue;
+          const p = (j - 1) * 3, q = j * 3;
+          r *= 1 + a * (C[q] / C[p] - 1); g *= 1 + a * (C[q + 1] / C[p + 1] - 1); bl *= 1 + a * (C[q + 2] / C[p + 2] - 1);
+        }
+        d[o] = toSrgb(r); d[o + 1] = toSrgb(g); d[o + 2] = toSrgb(bl); d[o + 3] = 255;
+      }
+    }
+    return { masks };
+  }
+
+  // marching squares: trace where a mask crosses 0.5 and stroke it as smooth vector lines
+  function strokeContour(ctx, s, w, h, S) {
+    const L = 0.5;
+    ctx.beginPath();
+    const seg = (x1, y1, x2, y2) => { ctx.moveTo((x1 + 0.5) * S, (y1 + 0.5) * S); ctx.lineTo((x2 + 0.5) * S, (y2 + 0.5) * S); };
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+      const i = y * w + x, a = s[i], b = s[i + 1], c = s[i + w + 1], d = s[i + w];
+      const code = (a > L ? 8 : 0) | (b > L ? 4 : 0) | (c > L ? 2 : 0) | (d > L ? 1 : 0);
+      if (code === 0 || code === 15) continue;
+      const tX = x + (L - a) / (b - a), rY = y + (L - b) / (c - b), bX = x + (L - d) / (c - d), lY = y + (L - a) / (d - a);
+      switch (code) {
+        case 1: case 14: seg(x, lY, bX, y + 1); break;
+        case 2: case 13: seg(bX, y + 1, x + 1, rY); break;
+        case 3: case 12: seg(x, lY, x + 1, rY); break;
+        case 4: case 11: seg(tX, y, x + 1, rY); break;
+        case 5: seg(tX, y, x + 1, rY); seg(x, lY, bX, y + 1); break;
+        case 6: case 9: seg(tX, y, bX, y + 1); break;
+        case 7: case 8: seg(tX, y, x, lY); break;
+        case 10: seg(tX, y, x, lY); seg(bX, y + 1, x + 1, rY); break;
+      }
+    }
+    ctx.stroke();
+  }
+
+  function drawOutlines(info, w, h, S) {
+    const n = settings.levels, lw = Math.max(1, Math.max(w, h) * S / 600);
+    vctx.lineCap = 'round'; vctx.lineJoin = 'round';
+    if (settings.lines) { vctx.strokeStyle = LINE; vctx.lineWidth = lw; for (const s of info.masks) strokeContour(vctx, s, w, h, S); }
+    const top = topWash(n);
+    if (top) { vctx.strokeStyle = EDGE; vctx.lineWidth = lw * 1.8; strokeContour(vctx, info.masks[top - 1], w, h, S); }
+  }
+
+  const base = document.createElement('canvas'), bctx = base.getContext('2d');
+  function finish(m, w, h, live, px, col, k) {
     const d = px.data, n = w * h;
-    if (settings.levels) paintBands(toBands(m, settings.levels), settings.levels, d, w, h, col);
+    let info = null;
+    if (settings.levels) info = paintLayers(m, w, h, col, d, k);
     else {
       if (!live) soften(m, w, h);
       if (col) paintColour(m, col, d, n);
       else for (let i = 0, j = 0; j < n; i += 4, j++) { d[i] = d[i + 1] = d[i + 2] = m[j]; d[i + 3] = 255; }
     }
-    if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
-    vctx.putImageData(px, 0, 0);
+    // live value/wash views are drawn bigger than they're worked out, so the outlines stay crisp
+    const S = info && live ? Math.min(3, 960 / Math.max(w, h)) : 1;
+    const W = Math.round(w * S), H = Math.round(h * S);
+    if (view.width !== W || view.height !== H) { view.width = W; view.height = H; placeThirds(); }
+    if (S === 1) vctx.putImageData(px, 0, 0);
+    else {
+      if (base.width !== w || base.height !== h) { base.width = w; base.height = h; }
+      bctx.putImageData(px, 0, 0);
+      vctx.imageSmoothingEnabled = true; vctx.imageSmoothingQuality = 'high';
+      vctx.drawImage(base, 0, 0, W, H);
+    }
+    if (info) drawOutlines(info, w, h, S);
   }
 
   function simplify(src, sw, sh, edge, live) {
@@ -656,8 +713,8 @@
       palette = col.palette;
     } else palette = null;
     renderScale();
-    if (!live) stillCache = { m: m.slice(), w, h, col };   // lets value and wash changes redraw instantly
-    finish(m, w, h, live, px, col);
+    if (!live) stillCache = { m: m.slice(), w, h, col, k };   // lets value and wash changes redraw instantly
+    finish(m, w, h, live, px, col, k);
   }
 
   // ---------- rule of thirds ----------
@@ -713,9 +770,9 @@
 
   function repaintStill() {
     if (!stillCache) return renderStill();
-    const { m, w, h, col } = stillCache;
-    finish(m.slice(), w, h, false, new ImageData(w, h), col);
-    stillOut.width = w; stillOut.height = h;
+    const { m, w, h, col, k } = stillCache;
+    finish(m.slice(), w, h, false, new ImageData(w, h), col, k);
+    stillOut.width = view.width; stillOut.height = view.height;
     stillOut.getContext('2d').drawImage(view, 0, 0);
     updateStatus();
   }
@@ -931,8 +988,11 @@
     let vals = settings.levels ? `${settings.levels} values` : 'smooth';
     if (settings.colour === 'smooth') vals = 'colour · ' + vals;
     else if (settings.colour !== 'off') vals = `${settings.colour} colours · ` + vals;
-    if (settings.levels && settings.layer === 'lines') vals += ' · lines';
-    else if (settings.levels && settings.layer !== 'all') vals += ` · wash ${settings.layer}/${settings.levels - 1}`;
+    if (settings.levels) {
+      const vis = visibleWashes(settings.levels);
+      if (vis.length < settings.levels - 1) vals += vis.length ? ` · washes ${vis.join('+')}` : ' · no washes';
+      if (settings.lines) vals += ' · lines';
+    }
     const label = { sample: 'Sample scene', live: `Live · ${fps ? fps.toFixed(0) : '–'} fps`, frozen: 'Frozen frame', photo: 'Photo' }[mode];
     $('status').textContent = `${label} · ${vals} · ${squint}`;
   }
@@ -944,7 +1004,7 @@
     box.textContent = '';
     if (palette && palette.length) { // colour groups, light to dark, width by how much of the picture they cover
       box.style.background = '';
-      const n = settings.levels, k = +settings.layer;
+      const n = settings.levels, k = n ? topWash(n) : 0;
       for (const p of palette) {
         const sp = document.createElement('span');
         sp.style.background = labToCss(p.L, p.a, p.b);
@@ -966,7 +1026,7 @@
       return;
     }
     box.style.background = '';
-    const n = settings.levels, k = +settings.layer;
+    const n = settings.levels, k = topWash(n);
     for (let b = 0; b < n; b++) {
       const v = levelValue(b, n), sp = document.createElement('span');
       sp.style.background = `rgb(${v},${v},${v})`;
@@ -978,18 +1038,19 @@
   }
 
   function renderWashNote() {
-    const note = $('washNote'), L = settings.layer, n = settings.levels;
+    const note = $('washNote'), n = settings.levels;
     note.textContent = '';
-    if (!n || L === 'all') { note.hidden = true; return; }
+    if (!n) { note.hidden = true; return; }
+    const vis = visibleWashes(n), top = topWash(n), lines = settings.lines ? ' Lines show every value edge for drawing up.' : '';
+    if (vis.length === n - 1 && !settings.lines) { note.hidden = true; return; }   // plain value plan
     note.hidden = false;
-    if (L === 'lines') { note.textContent = 'Lines: the edges between value shapes, for drawing up.'; return; }
-    const k = +L, range = k + 1 === n ? `value ${n}` : `values ${k + 1}–${n}`;
+    if (!vis.length) { note.textContent = settings.lines ? 'Lines only: the edges of the value shapes, for drawing up.' : 'No washes showing. Tap a wash number to show it.'; return; }
+    if (!top) { note.textContent = 'All washes stacked: the finished value plan.' + lines; return; }
+    const range = top + 1 === n ? `value ${n}` : `values ${top + 1}–${n}`;
     const strong = document.createElement('b');
-    strong.textContent = `Wash ${k} of ${n - 1}:`;
-    const where = settings.colour === 'off' ? 'the blue area' : 'the outlined, full-strength area';
-    const paper = settings.colour === 'off' ? ' Value 1 stays white paper.'
-      : k === 1 ? ' Value 1 stays white paper, apart from pale colours, which get a light tint now.' : ' Value 1 stays white paper.';
-    note.append(strong, ` paint ${where} (${range}).` + paper + (k > 1 ? ' Earlier washes show faded.' : ''));
+    strong.textContent = vis.length === 1 ? `Wash ${top} of ${n - 1}:` : `Washes ${vis.join(' + ')} stacked:`;
+    const pale = settings.colour !== 'off' && top === 1 ? ' Pale colours in value 1 get their tint here; true whites stay paper.' : ' Value 1 stays white paper.';
+    note.append(strong, ` wash ${top}, outlined in blue, covers ${range}.` + pale + lines);
   }
 
   function saveSettings() { try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {} }
@@ -1018,30 +1079,36 @@
     renderWashNote(); refresh(true);
   });
   const syncValues = bindSeg('valuesSeg', 'levels', v => +v, () => {
-    if (!settings.levels) settings.layer = 'all';
     buildLayerSeg(); renderScale(); renderWashNote(); refresh(false);
   });
 
-  // washes: All, one button per wash (values minus the paper), Lines
+  // washes: each one switches on and off, and the ones on stack like glazes. All = every wash. Lines = drawing-up edges.
   const layerSeg = $('layerSeg');
   function buildLayerSeg() {
-    const n = settings.levels || 4;
-    if (+settings.layer > n - 1) settings.layer = String(n - 1);
-    const opts = [['all', 'All', 'All values']];
-    for (let i = 1; i < n; i++) opts.push([String(i), String(i), `Wash ${i}`]);
-    opts.push(['lines', 'Lines', 'Outlines of the value shapes']);
+    const n = settings.levels || 4, on = settings.levels ? visibleWashes(n) : [];
+    const opts = [['all', 'All', 'Show all washes', settings.levels > 0 && on.length === n - 1]];
+    for (let i = 1; i < n; i++) opts.push([String(i), String(i), `Wash ${i}`, on.includes(i)]);
+    opts.push(['lines', 'Lines', 'Lines for drawing up', settings.levels > 0 && settings.lines]);
     layerSeg.textContent = '';
-    for (const [v, text, label] of opts) {
+    for (const [v, text, label, pressed] of opts) {
       const b = document.createElement('button');
       b.dataset.v = v; b.textContent = text; b.setAttribute('aria-label', label);
-      b.setAttribute('aria-pressed', String(settings.layer === v));
+      b.setAttribute('aria-pressed', String(pressed));
+      if (v === 'lines' || +v >= 1) b.classList.add('toggle');
       layerSeg.appendChild(b);
     }
   }
   layerSeg.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    settings.layer = b.dataset.v;
-    if (settings.layer !== 'all' && !settings.levels) { settings.levels = 4; syncValues(); }  // washes need value steps
+    const v = b.dataset.v, fromSmooth = !settings.levels;
+    if (fromSmooth) { settings.levels = 4; syncValues(); }               // washes need value steps
+    if (v === 'all') settings.hidden = [];
+    else if (v === 'lines') settings.lines = fromSmooth ? true : !settings.lines;
+    else {
+      const k = +v;
+      if (fromSmooth) { settings.hidden = []; for (let j = k + 1; j < 4; j++) settings.hidden.push(j); }  // show washes 1..k
+      else settings.hidden = settings.hidden.includes(k) ? settings.hidden.filter(x => x !== k) : settings.hidden.concat(k);
+    }
     saveSettings(); buildLayerSeg(); renderScale(); renderWashNote(); refresh(false);
   });
   buildLayerSeg(); renderWashNote();
@@ -1146,7 +1213,12 @@
     const blob = await new Promise(r => (stillOut.width ? stillOut : view).toBlob(r, 'image/png'));
     if (!blob) return toast("Couldn't make the image.");
     const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    const layerPart = !settings.levels || settings.layer === 'all' ? '' : settings.layer === 'lines' ? '-lines' : `-wash${settings.layer}`;
+    let layerPart = '';
+    if (settings.levels) {
+      const vis = visibleWashes(settings.levels);
+      if (vis.length < settings.levels - 1) layerPart += vis.length ? `-washes${vis.join('')}` : '-nowashes';
+      if (settings.lines) layerPart += '-lines';
+    }
     const colPart = settings.colour === 'off' ? '' : settings.colour === 'smooth' ? '-colour' : `-${settings.colour}colours`;
     const name = `squint-${settings.squint}${colPart}-${settings.levels ? settings.levels + 'values' : 'smooth'}${layerPart}-${stamp}.png`;
     if (inViewer) {

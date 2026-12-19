@@ -102,6 +102,7 @@
     flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink);
     font: 500 0.85rem var(--font-body); padding: 7px 4px; border-radius: 7px; cursor: pointer;
   }
+  .seg button:disabled { opacity: 0.35; cursor: default; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
   .scale { display: flex; flex-direction: column; gap: 4px; }
@@ -261,6 +262,16 @@
         </div>
       </div>
       <div class="setting">
+        <span class="lbl" id="paperLbl">Paper</span>
+        <div class="seg" role="group" aria-labelledby="paperLbl" id="paperSeg">
+          <button data-v="off" aria-label="No crop">Full</button>
+          <button data-v="3:4" aria-label="3:4 paper, as 9×12, 12×16 or 18×24 inch blocks">3:4</button>
+          <button data-v="5:7" aria-label="5:7 paper, as 7×10, 10×14 or 14×20 inch blocks">5:7</button>
+          <button data-v="1:1" aria-label="Square paper">Square</button>
+          <button data-v="turn" id="turnBtn" aria-label="Turn the paper between portrait and landscape">Turn</button>
+        </div>
+      </div>
+      <div class="setting">
         <span class="lbl" id="colourLbl">Colour</span>
         <div class="seg" role="group" aria-labelledby="colourLbl" id="colourSeg">
           <button data-v="off" aria-label="Colour off (greys)">Off</button>
@@ -307,6 +318,7 @@
       <h3>Steps</h3>
       <ol>
         <li><strong>Start camera</strong> and allow camera access. It uses the back camera.</li>
+        <li><strong>Paper</strong> crops the view to your paper's shape, so you compose for the sheet you'll paint on. 3:4 matches 9×12, 12×16 and 18×24 inch blocks; 5:7 matches 7×10, 10×14 and 14×20 inch blocks (the metric Arches sizes are close to one or the other). The crop follows the way you hold the phone; <strong>Turn</strong> swaps it between portrait and landscape. Rule of thirds lines, washes and saved images all use the crop.</li>
         <li><strong>Squint</strong> sets how much detail melts away. Strong shows only the biggest shapes.</li>
         <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
         <li><strong>Washes</strong> splits the values into the layers you'd paint, light to dark. Value 1 is the paper you leave white. Tap 1, 2, 3 to switch each wash on or off: the ones on stack like glazes, each darkening what's under it, and the top one is outlined in blue. Build up 1, then 1 + 2, then 1 + 2 + 3 to rehearse a painting. All shows every wash (the finished value plan). 4 values gives paper plus light, mid and dark washes. Wash shapes are smoothed and simplified more as you squint harder. <strong>Lines</strong> adds the edges of every value shape for drawing up; with no washes on it's a plain line drawing. Save PNG saves what's showing.</li>
@@ -355,6 +367,8 @@
   settings.hidden = Array.isArray(settings.hidden) ? settings.hidden.filter(x => Number.isInteger(x) && x >= 1 && x <= 4) : [];
   settings.lines = settings.lines === true;
   delete settings.layer;
+  if (!['off', '3:4', '5:7', '1:1'].includes(settings.paper)) settings.paper = 'off';
+  settings.turn = settings.turn === true;
 
   let mode = 'sample';           // sample | live | frozen | photo
   let stream = null, holding = false, stats = null, prevMed = null, prevDims = '';
@@ -679,12 +693,26 @@
     if (info) drawOutlines(info, w, h, S);
   }
 
-  function simplify(src, sw, sh, edge, live) {
+  // paper shape: crop the centre of the frame to the block's proportions (long side / short side)
+  const PAPER_RATIO = { off: 0, '3:4': 4 / 3, '5:7': 7 / 5, '1:1': 1 };
+  function cropRect(sw, sh) {
+    const r = PAPER_RATIO[settings.paper];
+    if (!r) return { x: 0, y: 0, cw: sw, ch: sh };
+    let land = sw >= sh;
+    if (settings.turn) land = !land;
+    const t = land ? r : 1 / r;                       // target width / height
+    let cw = sw, ch = sh;
+    if (sw / sh > t) cw = sh * t; else ch = sw / t;
+    return { x: (sw - cw) / 2, y: (sh - ch) / 2, cw, ch };
+  }
+
+  function simplify(src, sw0, sh0, edge, live) {
+    const cr = cropRect(sw0, sh0), sw = cr.cw, sh = cr.ch;
     const s = Math.min(1, edge / Math.max(sw, sh));
     const w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
     if (work.width !== w || work.height !== h) { work.width = w; work.height = h; }
     wctx.imageSmoothingEnabled = true; wctx.imageSmoothingQuality = 'high';
-    wctx.drawImage(src, 0, 0, w, h);
+    wctx.drawImage(src, cr.x, cr.y, cr.cw, cr.ch, 0, 0, w, h);
     const px = wctx.getImageData(0, 0, w, h);
     const d = px.data, n = w * h, g = new Uint8Array(n);
     for (let i = 0, j = 0; j < n; i += 4, j++) g[j] = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
@@ -735,12 +763,13 @@
   if (window.ResizeObserver) new ResizeObserver(() => placeThirds()).observe(view);
   window.addEventListener('resize', placeThirds);
 
-  function drawColour(src, sw, sh, edge) {
+  function drawColour(src, sw0, sh0, edge) {
+    const cr = cropRect(sw0, sh0), sw = cr.cw, sh = cr.ch;
     const s = Math.min(1, edge / Math.max(sw, sh));
     const w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
     if (view.width !== w || view.height !== h) { view.width = w; view.height = h; placeThirds(); }
     vctx.imageSmoothingQuality = 'high';
-    vctx.drawImage(src, 0, 0, w, h);
+    vctx.drawImage(src, cr.x, cr.y, cr.cw, cr.ch, 0, 0, w, h);
   }
 
   // ---------- still images ----------
@@ -994,7 +1023,8 @@
       if (settings.lines) vals += ' · lines';
     }
     const label = { sample: 'Sample scene', live: `Live · ${fps ? fps.toFixed(0) : '–'} fps`, frozen: 'Frozen frame', photo: 'Photo' }[mode];
-    $('status').textContent = `${label} · ${vals} · ${squint}`;
+    const paper = settings.paper === 'off' ? '' : settings.paper === '1:1' ? 'square · ' : `${settings.paper}${settings.turn ? ' turned' : ''} · `;
+    $('status').textContent = `${label} · ${paper}${vals} · ${squint}`;
   }
 
   function bandOf(v, n) { const t = v < LO ? 0 : v > HI ? HI - LO : v - LO; return n - 1 - Math.min(n - 1, Math.floor(t * n / (HI - LO + 1))); }
@@ -1073,6 +1103,27 @@
     return sync;
   }
   bindSeg('squintSeg', 'squint', v => v, () => { prevMed = null; refresh(true); });
+
+  // paper shape: Full / 3:4 / 5:7 / Square, plus Turn to swap portrait and landscape
+  const paperSeg = $('paperSeg');
+  function syncPaper() {
+    paperSeg.querySelectorAll('button').forEach(b => {
+      if (b.dataset.v === 'turn') {
+        b.setAttribute('aria-pressed', String(settings.turn));
+        b.disabled = settings.paper === 'off' || settings.paper === '1:1';
+      } else b.setAttribute('aria-pressed', String(b.dataset.v === settings.paper));
+    });
+  }
+  paperSeg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    if (b.dataset.v === 'turn') settings.turn = !settings.turn;
+    else settings.paper = b.dataset.v;
+    saveSettings(); syncPaper();
+    prevMed = null; prevA = null; prevCentres = null;
+    if (holding) holdOff();
+    refresh(true);
+  });
+  syncPaper();
   bindSeg('colourSeg', 'colour', v => v, () => {
     prevCentres = null; prevA = null;
     if (settings.colour === 'off') { palette = null; renderScale(); }
@@ -1220,7 +1271,8 @@
       if (settings.lines) layerPart += '-lines';
     }
     const colPart = settings.colour === 'off' ? '' : settings.colour === 'smooth' ? '-colour' : `-${settings.colour}colours`;
-    const name = `squint-${settings.squint}${colPart}-${settings.levels ? settings.levels + 'values' : 'smooth'}${layerPart}-${stamp}.png`;
+    const paperPart = settings.paper === 'off' ? '' : '-' + (settings.paper === '1:1' ? 'square' : settings.paper.replace(':', 'x'));
+    const name = `squint${paperPart}-${settings.squint}${colPart}-${settings.levels ? settings.levels + 'values' : 'smooth'}${layerPart}-${stamp}.png`;
     if (inViewer) {
       if (!downloads) return toast("Saving isn't available in this view.");
       try { await downloads.save({ filename: name, data: blob }); toast('Saved'); }

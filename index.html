@@ -140,6 +140,7 @@
   .sheet-body h3 { font-family: var(--font-display); font-size: 0.95rem; margin: 16px 0 4px; }
   .sheet-body p, .sheet-body li { color: #d6d5cf; font-size: 0.9rem; line-height: 1.5; max-width: 62ch; }
   .sheet-body ul, .sheet-body ol { padding-left: 1.2rem; margin: 4px 0; }
+  .install-btn { margin-top: 6px; padding-inline: 20px; }
   .sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 
   .toast {
@@ -350,6 +351,9 @@
       </ol>
       <h3>Why the grey border?</h3>
       <p>The mat around the picture is a neutral middle grey, so you judge each value against a true mid-tone, not a black or white screen.</p>
+      <h3>Install as an app</h3>
+      <p id="installText">Installing puts Squint Camera on your home screen and in your app drawer. It opens full screen in its own window, without Chrome's address bar, and updates by itself.</p>
+      <button class="primary install-btn" id="installBtn" hidden>Install app</button>
       <h3>If the camera is blocked</h3>
       <p>Browsers only allow live camera on pages opened from a secure (https) web address, and some viewers, such as the Claude artifact viewer, turn the camera off. <strong>Photo</strong> works everywhere: on Android it lets you take a picture or pick one from your gallery.</p>
     </div>
@@ -1415,6 +1419,28 @@
   });
 
   // help
+  // install: Chrome hands over an install prompt when the page can be installed; keep it for the help's button
+  let installEvent = null;
+  const runningAsApp = window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches);
+  function syncInstall(justInstalled) {
+    const text = $('installText'), btn = $('installBtn');
+    const intro = "Installing puts Squint Camera on your home screen and in your app drawer. It opens full screen in its own window, without Chrome's address bar, and updates by itself. ";
+    if (runningAsApp) { text.textContent = "You're using the installed app."; btn.hidden = true; return; }
+    if (justInstalled) { text.textContent = 'Installed. Open Squint Camera from your home screen or app drawer.'; btn.hidden = true; return; }
+    btn.hidden = !installEvent;
+    text.textContent = intro + (installEvent ? '' :
+      "If there's no Install button here, open Chrome's ⋮ menu and choose Add to home screen, then Install. If Chrome doesn't offer that, the app is probably already installed: look for it in your app drawer.");
+  }
+  window.addEventListener('beforeinstallprompt', e => { installEvent = e; syncInstall(); });
+  window.addEventListener('appinstalled', () => { installEvent = null; syncInstall(true); });
+  $('installBtn').addEventListener('click', async () => {
+    if (!installEvent) return;
+    const ev = installEvent; installEvent = null;
+    try { await ev.prompt(); const r = await ev.userChoice; if (r && r.outcome === 'accepted') syncInstall(true); else syncInstall(); }
+    catch (err) { syncInstall(); }
+  });
+  syncInstall();
+
   $('helpBtn').addEventListener('click', () => { $('help').hidden = false; $('helpClose').focus(); });
   $('helpClose').addEventListener('click', () => { $('help').hidden = true; });
   $('help').addEventListener('click', e => { if (e.target === $('help')) $('help').hidden = true; });

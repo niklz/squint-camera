@@ -172,14 +172,30 @@
   }
   .float-btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .float-btn.left { right: auto; left: calc(12px + env(safe-area-inset-left, 0px)); }
+  /* right edge, middle: where a camera app's shutter sits, and clear of Chrome's full-screen notice at the bottom */
   .float-live {
-    position: absolute; z-index: 5; left: 50%; transform: translateX(-50%);
-    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-    min-width: 120px; padding: 12px 20px; border-radius: 999px;
-    font: 600 0.95rem var(--font-body); cursor: pointer;
+    position: absolute; z-index: 5; top: 50%; transform: translateY(-50%);
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    width: 76px; height: 76px; padding: 0; border-radius: 50%;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+    font: 600 0.85rem var(--font-body); cursor: pointer;
     background: color-mix(in srgb, var(--tray) 85%, transparent); color: var(--ink); border: 1px solid var(--line);
   }
   .float-live.is-live { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  /* phone upright: centred in the space below the picture, raised above where Chrome shows its notice */
+  @media (orientation: portrait) {
+    .float-live { top: auto; right: auto; left: 50%; transform: translateX(-50%); bottom: calc(132px + env(safe-area-inset-bottom, 0px)); }
+  }
+
+  /* pinch / drag / wheel zoom on the picture */
+  .stage { touch-action: none; }
+  .stage.zoomed #view { cursor: grab; }
+  .zoom-chip {
+    position: absolute; z-index: 5; top: 12px; left: 50%; transform: translateX(-50%);
+    padding: 8px 14px; border-radius: 999px; cursor: pointer;
+    font: 600 0.8rem var(--font-body); font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--tray) 85%, transparent); color: var(--ink); border: 1px solid var(--line);
+  }
 
   /* phone on its side: picture on the left, controls in a column on the right */
   @media (orientation: landscape) and (max-height: 600px) {
@@ -233,6 +249,7 @@
       </svg>
     </button>
     <button class="float-live" id="floatLive" hidden>Freeze</button>
+    <button class="zoom-chip" id="zoomChip" hidden aria-label="Reset zoom">1.0× · Reset</button>
     <button class="float-btn" id="thirdsBtn" aria-pressed="false" aria-label="Rule of thirds lines" title="Rule of thirds lines">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
         <rect x="1.5" y="1.5" width="17" height="17" rx="2"/><path d="M7.2 1.5v17M12.8 1.5v17M1.5 7.2h17M1.5 12.8h17"/>
@@ -319,6 +336,7 @@
       <ol>
         <li><strong>Start camera</strong> and allow camera access. It uses the back camera.</li>
         <li><strong>Paper</strong> crops the view to your paper's shape, so you compose for the sheet you'll paint on. 3:4 matches 9×12, 12×16 and 18×24 inch blocks; 5:7 matches 7×10, 10×14 and 14×20 inch blocks (the metric Arches sizes are close to one or the other). The crop follows the way you hold the phone; <strong>Turn</strong> swaps it between portrait and landscape. Rule of thirds lines, washes and saved images all use the crop.</li>
+        <li><strong>Zoom and pan</strong>: pinch the picture to zoom in (or use the mouse wheel), and drag to move around. It works live and on frozen frames and photos, and it's how you try out crops: what you see is what gets simplified and saved. Tap the zoom label at the top to go back to the whole picture.</li>
         <li><strong>Squint</strong> sets how much detail melts away. Strong shows only the biggest shapes.</li>
         <li><strong>Values</strong> snaps to 3, 4 or 5 greys. With 3: lightest is the paper you leave white, middle is your first washes, darkest is your last darks.</li>
         <li><strong>Washes</strong> splits the values into the layers you'd paint, light to dark. Value 1 is the paper you leave white. Tap 1, 2, 3 to switch each wash on or off: the ones on stack like glazes, each darkening what's under it, and the top one is outlined in blue. Build up 1, then 1 + 2, then 1 + 2 + 3 to rehearse a painting. All shows every wash (the finished value plan). 4 values gives paper plus light, mid and dark washes. Wash shapes are smoothed and simplified more as you squint harder. <strong>Lines</strong> adds the edges of every value shape for drawing up; with no washes on it's a plain line drawing. Save PNG saves what's showing.</li>
@@ -326,7 +344,7 @@
         <li><strong>Colour</strong> squints the colours too. Smooth blends neighbouring hues; 6, 9 or 12 groups the picture into that many flat colour patches, shown light to dark in the strip below, sized by how much of the picture each covers. With Values on, each colour keeps its value step and the strip numbers each colour's value. Washes then lay each area's own colour, getting stronger with each wash. Camera colours shift with the light, so a frozen frame or photo gives steadier colours.</li>
         <li>Press and hold <strong>Hold: original</strong> to compare with the unsimplified picture.</li>
         <li>On a computer, drag a photo onto the page or paste one with Ctrl+V.</li>
-        <li>The arrows button at the top left of the picture switches to <strong>picture only</strong>: the controls hide and the picture fills the screen, with a Freeze button at the bottom. Tap the same corner (or press Esc) to bring the controls back. On a keyboard, F toggles it.</li>
+        <li>The arrows button at the top left of the picture switches to <strong>picture only</strong>: the controls hide and the picture fills the screen, with a round Freeze button on the right. With the camera on, a quick tap anywhere on the picture also freezes (and tap again to go live). Tap the same corner (or press Esc) to bring the controls back. On a keyboard, F toggles it.</li>
         <li>The grid button at the top right of the picture shows <strong>rule of thirds</strong> lines for composing. They aren't included in saved images.</li>
         <li>Turn the phone on its side for a bigger picture, with the controls down the right. If it doesn't rotate, turn on auto-rotate in your phone's quick settings.</li>
       </ol>
@@ -354,7 +372,7 @@
   const sctx = still.getContext('2d');
 
   const SQUINT = { light: 0.018, medium: 0.03, strong: 0.045 }; // median window as a fraction of the long edge
-  const LIVE_EDGE = 320, STILL_EDGE = 1000, STILL_MAX = 1600;
+  const LIVE_EDGE = 320, STILL_EDGE = 1000, STILL_MAX = 2400;  // stills kept larger so zooming in stays sharp
   const LO = 20, HI = 235;
 
   const settings = { squint: 'medium', levels: 0 };
@@ -695,15 +713,26 @@
 
   // paper shape: crop the centre of the frame to the block's proportions (long side / short side)
   const PAPER_RATIO = { off: 0, '3:4': 4 / 3, '5:7': 7 / 5, '1:1': 1 };
+  // zoom: 1 = whole paper crop; ux/uy = centre of the view as a share of the frame (0..1)
+  const zoom = { z: 1, ux: 0.5, uy: 0.5 };
+  const ZOOM_MAX = 5;
+  let lastCrop = null;
   function cropRect(sw, sh) {
     const r = PAPER_RATIO[settings.paper];
-    if (!r) return { x: 0, y: 0, cw: sw, ch: sh };
-    let land = sw >= sh;
-    if (settings.turn) land = !land;
-    const t = land ? r : 1 / r;                       // target width / height
     let cw = sw, ch = sh;
-    if (sw / sh > t) cw = sh * t; else ch = sw / t;
-    return { x: (sw - cw) / 2, y: (sh - ch) / 2, cw, ch };
+    if (r) {
+      let land = sw >= sh;
+      if (settings.turn) land = !land;
+      const t = land ? r : 1 / r;                     // target width / height
+      if (sw / sh > t) cw = sh * t; else ch = sw / t;
+    }
+    const bw = cw, bh = ch;
+    cw /= zoom.z; ch /= zoom.z;
+    let x = zoom.ux * sw - cw / 2, y = zoom.uy * sh - ch / 2;
+    x = Math.max(0, Math.min(sw - cw, x)); y = Math.max(0, Math.min(sh - ch, y));
+    zoom.ux = (x + cw / 2) / sw; zoom.uy = (y + ch / 2) / sh;   // keep the centre inside the frame
+    lastCrop = { x, y, cw, ch, bw, bh, sw, sh };
+    return { x, y, cw, ch };
   }
 
   function simplify(src, sw0, sh0, edge, live) {
@@ -947,6 +976,7 @@
     try {
       const img = await loadImage(f);
       setStillFrom(img, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      resetZoom(false);
       mode = 'photo'; releaseWake();
       $('startCard').hidden = true;
       updateButtons();
@@ -1218,10 +1248,8 @@
     $('help').hidden = true;
     if (on && !document.fullscreenElement && document.fullscreenEnabled && !installedFull) {
       document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => { enteredFs = true; }).catch(() => {});
-    } else if (!on && enteredFs) {
-      enteredFs = false;
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     }
+    // leaving picture-only stays full screen, so Chrome's "swipe to exit" notice isn't shown again next time
     updateButtons();
     placeThirds();
   }
@@ -1235,6 +1263,104 @@
   document.addEventListener('fullscreenchange', () => {
     if (!document.fullscreenElement && enteredFs) { enteredFs = false; if (clean) setClean(false); }
   });
+
+  // ---------- zoom and pan: pinch or wheel to zoom, drag to pan, tap the picture to freeze (picture only) ----------
+  const zoomChip = $('zoomChip');
+  function picRect() { // where the picture is drawn on screen (the canvas is letterboxed with object-fit: contain)
+    const vr = view.getBoundingClientRect(), a = view.width / view.height;
+    let w = vr.width, h = w / a;
+    if (h > vr.height) { h = vr.height; w = h * a; }
+    return { left: vr.left + (vr.width - w) / 2, top: vr.top + (vr.height - h) / 2, w, h };
+  }
+  let quickPending = false, settleTimer = 0;
+  function zoomChanged(settle) {
+    zoomChip.hidden = zoom.z < 1.02;
+    zoomChip.textContent = `${zoom.z.toFixed(1)}× · Reset`;
+    stage.classList.toggle('zoomed', zoom.z >= 1.02);
+    prevMed = null; prevA = null;
+    if (mode === 'live') return;                        // the live loop picks the new view up by itself
+    clearTimeout(settleTimer);
+    if (settle) { renderStill(); return; }
+    if (!quickPending) {                                // quick low-res redraw while the fingers move
+      quickPending = true;
+      requestAnimationFrame(() => {
+        quickPending = false;
+        if (holding) drawColour(still, still.width, still.height, STILL_EDGE);
+        else simplify(still, still.width, still.height, 480, false);
+      });
+    }
+    settleTimer = setTimeout(() => renderStill(), 350);  // then full detail once it's still
+  }
+  function resetZoom(redraw) { zoom.z = 1; zoom.ux = zoom.uy = 0.5; if (redraw === false) { zoomChip.hidden = true; stage.classList.remove('zoomed'); } else zoomChanged(true); }
+  zoomChip.addEventListener('click', () => resetZoom());
+
+  // zoom to z, keeping the frame point under screen position (mx, my) where it is
+  function zoomAt(z, mx, my, anchor) {
+    if (!lastCrop) return;
+    const c = lastCrop, p = picRect();
+    const px = anchor ? anchor.x : c.x + (mx - p.left) / p.w * c.cw;
+    const py = anchor ? anchor.y : c.y + (my - p.top) / p.h * c.ch;
+    zoom.z = Math.max(1, Math.min(ZOOM_MAX, z));
+    const cw = c.bw / zoom.z, ch = c.bh / zoom.z;
+    zoom.ux = (px - (mx - p.left) / p.w * cw + cw / 2) / c.sw;
+    zoom.uy = (py - (my - p.top) / p.h * ch + ch / 2) / c.sh;
+    cropRect(c.sw, c.sh);                               // clamps the centre and refreshes lastCrop
+  }
+
+  const pts = new Map();
+  let pinch = null, drag = null, tap = null;
+  const onControl = e => e.target.closest && e.target.closest('button, label, .card, input');
+  stage.addEventListener('pointerdown', e => {
+    if (onControl(e) || !lastCrop) return;
+    try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) {
+      tap = { x: e.clientX, y: e.clientY, t: performance.now() };
+      drag = { x: e.clientX, y: e.clientY };
+    } else if (pts.size === 2) {
+      tap = null; drag = null;
+      const [a, b] = [...pts.values()], c = lastCrop, p = picRect();
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: zoom.z,
+        anchor: { x: c.x + (mx - p.left) / p.w * c.cw, y: c.y + (my - p.top) / p.h * c.ch } };
+    }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 10) tap = null;
+    if (pinch && pts.size >= 2) {
+      const [a, b] = [...pts.values()];
+      zoomAt(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2, (a.y + b.y) / 2, pinch.anchor);
+      zoomChanged(false);
+    } else if (drag && zoom.z > 1 && !tap) {
+      const c = lastCrop, p = picRect();
+      zoom.ux -= (e.clientX - drag.x) / p.w * c.cw / c.sw;
+      zoom.uy -= (e.clientY - drag.y) / p.h * c.ch / c.sh;
+      drag = { x: e.clientX, y: e.clientY };
+      cropRect(c.sw, c.sh);
+      zoomChanged(false);
+    } else if (drag && tap === null) drag = { x: e.clientX, y: e.clientY };
+  });
+  function pointerEnd(e) {
+    if (!pts.has(e.pointerId)) return;
+    pts.delete(e.pointerId);
+    if (pts.size < 2) pinch = null;
+    if (pts.size === 1) { const [a] = [...pts.values()]; drag = { x: a.x, y: a.y }; }
+    if (!pts.size) {
+      drag = null;
+      if (tap && e.type === 'pointerup' && performance.now() - tap.t < 350 && clean && (stream || mode === 'live')) liveAction();
+      tap = null;
+    }
+  }
+  stage.addEventListener('pointerup', pointerEnd);
+  stage.addEventListener('pointercancel', pointerEnd);
+  stage.addEventListener('wheel', e => {
+    if (onControl(e) || !lastCrop) return;
+    e.preventDefault();
+    zoomAt(zoom.z * Math.exp(-e.deltaY * 0.0015), e.clientX, e.clientY);
+    zoomChanged(false);
+  }, { passive: false });
 
   // hold to compare with colour
   const hold = $('holdBtn');

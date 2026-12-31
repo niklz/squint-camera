@@ -205,13 +205,14 @@
     .setting { grid-template-columns: 1fr; gap: 4px; }
   }
 
-  /* rule-of-thirds overlay, sized to the picture by script */
+  /* composition grid (thirds or eighths), sized to the picture by script, which also adds the lines */
   .thirds { position: absolute; pointer-events: none; }
   .thirds span { position: absolute; background: rgba(255,255,255,0.75); box-shadow: 0 0 0 1px rgba(0,0,0,0.3); }
   .thirds .v { top: 0; bottom: 0; width: 1px; }
   .thirds .h { left: 0; right: 0; height: 1px; }
-  .thirds .a { left: 33.333%; } .thirds .b { left: 66.667%; }
-  .thirds .c { top: 33.333%; }  .thirds .d { top: 66.667%; }
+  /* eighths: faint lines, with 3/8 and 5/8 a little stronger */
+  .thirds.eighths span { background: rgba(255,255,255,0.5); box-shadow: 0 0 0 1px rgba(0,0,0,0.13); }
+  .thirds.eighths span.key { background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.38); }
   .float-btn {
     position: absolute; z-index: 5;
     top: 12px; right: calc(12px + env(safe-area-inset-right, 0px));
@@ -296,7 +297,7 @@
   <main class="stage" id="stage">
     <canvas id="view" width="4" height="3" aria-label="Simplified value view"></canvas>
     <video id="cam" playsinline muted autoplay></video>
-    <div class="thirds" id="thirds" hidden><span class="v a"></span><span class="v b"></span><span class="h c"></span><span class="h d"></span></div>
+    <div class="thirds" id="thirds" hidden></div>
     <button class="float-btn left" id="cleanBtn" aria-pressed="false" aria-label="Picture only" title="Picture only">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
         <path id="cleanIcon" d="M12 2.5h5.5V8M17.5 2.5l-6 6M8 17.5H2.5V12M2.5 17.5l6-6"/>
@@ -304,9 +305,9 @@
     </button>
     <button class="float-live" id="floatLive" hidden>Freeze</button>
     <button class="zoom-chip" id="zoomChip" hidden aria-label="Reset zoom">1.0× · Reset</button>
-    <button class="float-btn" id="thirdsBtn" aria-pressed="false" aria-label="Rule of thirds lines" title="Rule of thirds lines">
+    <button class="float-btn" id="thirdsBtn" aria-pressed="false" aria-label="Grid: off" title="Grid: off">
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-        <rect x="1.5" y="1.5" width="17" height="17" rx="2"/><path d="M7.2 1.5v17M12.8 1.5v17M1.5 7.2h17M1.5 12.8h17"/>
+        <rect x="1.5" y="1.5" width="17" height="17" rx="2"/><path id="gridIcon" d="M7.2 1.5v17M12.8 1.5v17M1.5 7.2h17M1.5 12.8h17"/>
       </svg>
     </button>
 
@@ -414,7 +415,7 @@
       <h3>Steps</h3>
       <ol>
         <li><strong>Start camera</strong> and allow camera access. It uses the back camera.</li>
-        <li><strong>Paper</strong> crops the view to your paper's shape, so you compose for the sheet you'll paint on. 3:4 matches 9×12, 12×16 and 18×24 inch blocks; 5:7 matches 7×10, 10×14 and 14×20 inch blocks (the metric Arches sizes are close to one or the other). The crop follows the way you hold the phone; <strong>Turn</strong> swaps it between portrait and landscape. Rule of thirds lines, washes and saved images all use the crop.</li>
+        <li><strong>Paper</strong> crops the view to your paper's shape, so you compose for the sheet you'll paint on. 3:4 matches 9×12, 12×16 and 18×24 inch blocks; 5:7 matches 7×10, 10×14 and 14×20 inch blocks (the metric Arches sizes are close to one or the other). The crop follows the way you hold the phone; <strong>Turn</strong> swaps it between portrait and landscape. The grid lines, washes and saved images all use the crop.</li>
         <li><strong>Zoom and pan</strong>: pinch the picture to zoom in (or use the mouse wheel), and drag to move around. It works live and on frozen frames and photos, and it's how you try out crops: what you see is what gets simplified and saved. Tap the zoom label at the top to go back to the whole picture.</li>
         <li><strong>Blur</strong> sets how much detail melts away, like squinting harder. Slide it right to see only the biggest shapes.</li>
         <li><strong>Contrast</strong> pushes lights and darks further apart, so a flat, grey-looking subject shows clearer value shapes. At 0 the tones are only evened out.</li>
@@ -426,7 +427,7 @@
         <li>Press and hold <strong>Hold: original</strong> to compare with the unsimplified picture.</li>
         <li>On a computer, drag a photo onto the page or paste one with Ctrl+V.</li>
         <li>The arrows button at the top left of the picture switches to <strong>picture only</strong>: the controls hide and the picture fills the screen, with a round Freeze button on the right. With the camera on, a quick tap anywhere on the picture also freezes (and tap again to go live). Tap the same corner (or press Esc) to bring the controls back. On a keyboard, F toggles it.</li>
-        <li>The grid button at the top right of the picture shows <strong>rule of thirds</strong> lines for composing. They aren't included in saved images.</li>
+        <li>The grid button at the top right of the picture steps through the composing grids: <strong>rule of thirds</strong>, then <strong>eighths</strong> (with the 3/8 and 5/8 lines a little stronger), then off. The lines aren't included in saved images.</li>
         <li>Turn the phone on its side for a bigger picture, with the controls down the right. If it doesn't rotate, turn on auto-rotate in your phone's quick settings.</li>
       </ol>
       <h3>Why the grey border?</h3>
@@ -469,7 +470,8 @@
   if (!['smooth', '6', '9', '12'].includes(settings.lastColour)) settings.lastColour = 'smooth';
   if (![0, 3, 4, 5].includes(+settings.levels)) settings.levels = 0;
   settings.levels = +settings.levels;
-  settings.thirds = settings.thirds === true;
+  if (!['off', 'thirds', 'eighths'].includes(settings.grid)) settings.grid = settings.thirds === true ? 'thirds' : 'off';
+  delete settings.thirds;                  // older saved setting: thirds on or off
   if (!['off', 'smooth', '6', '9', '12'].includes(settings.colour)) settings.colour = 'off';
   if (settings.colour !== 'off') settings.lastColour = settings.colour;
   settings.hidden = Array.isArray(settings.hidden) ? settings.hidden.filter(x => Number.isInteger(x) && x >= 1 && x <= 4) : [];
@@ -871,10 +873,24 @@
     finish(m, w, h, live, px, col, k);
   }
 
-  // ---------- rule of thirds ----------
+  // ---------- composition grid: thirds or eighths ----------
   const thirds = $('thirds'), stage = $('stage');
+  function buildGrid() {
+    const n = settings.grid === 'eighths' ? 8 : 3;
+    thirds.textContent = '';
+    thirds.classList.toggle('eighths', n === 8);
+    const add = (cls, side, i) => {
+      const s = document.createElement('span');
+      s.className = cls + (n === 8 && (i === 3 || i === 5) ? ' key' : '');
+      s.style[side] = i / n * 100 + '%';
+      thirds.appendChild(s);
+    };
+    // the stronger lines go in last so they sit on top where lines cross
+    const order = n === 8 ? [1, 2, 4, 6, 7, 3, 5] : [1, 2];
+    for (const i of order) { add('v', 'left', i); add('h', 'top', i); }
+  }
   function placeThirds() {
-    if (!settings.thirds) { thirds.hidden = true; return; }
+    if (settings.grid === 'off') { thirds.hidden = true; return; }
     const sr = stage.getBoundingClientRect(), vr = view.getBoundingClientRect();
     if (!vr.width || !vr.height) return;
     const a = view.width / view.height;
@@ -1356,13 +1372,22 @@
   buildLayerSeg(); renderWashNote(); syncPlan();
 
   const thirdsBtn = $('thirdsBtn');
-  thirdsBtn.setAttribute('aria-pressed', String(settings.thirds));
-  thirdsBtn.addEventListener('click', () => {
-    settings.thirds = !settings.thirds;
-    thirdsBtn.setAttribute('aria-pressed', String(settings.thirds));
-    try { localStorage.setItem('squint-settings', JSON.stringify(settings)); } catch (err) {}
-    placeThirds();
+  const GRIDS = { off: 'Grid off', thirds: 'Rule of thirds', eighths: 'Eighths' };
+  function syncGrid() {
+    const g = settings.grid, label = g === 'off' ? 'Grid: off' : `Grid: ${g}`;
+    thirdsBtn.setAttribute('aria-pressed', String(g !== 'off'));
+    thirdsBtn.setAttribute('aria-label', label); thirdsBtn.title = label;
+    $('gridIcon').setAttribute('d', g === 'eighths'
+      ? 'M5.8 1.5v17M10 1.5v17M14.2 1.5v17M1.5 5.8h17M1.5 10h17M1.5 14.2h17'
+      : 'M7.2 1.5v17M12.8 1.5v17M1.5 7.2h17M1.5 12.8h17');
+    buildGrid(); placeThirds();
+  }
+  thirdsBtn.addEventListener('click', () => {                 // off, thirds, eighths, off
+    const keys = Object.keys(GRIDS);
+    settings.grid = keys[(keys.indexOf(settings.grid) + 1) % keys.length];
+    saveSettings(); syncGrid(); toast(GRIDS[settings.grid]);
   });
+  syncGrid();
 
   // full screen (hides Chrome's address bar); not needed when already installed full screen
   const fullBtn = $('fullBtn');
